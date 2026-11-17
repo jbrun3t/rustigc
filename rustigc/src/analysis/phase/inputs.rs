@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! The network's inputs, as igc-phase-nn's `features.inputs` computes them with its `cheap`
-//! projection.
+//! The network's inputs, from a track's kinematics.
 
 use crate::analysis::kinematics::Kinematics;
 
 /// Input channels per fix: 4 values, their 4 masks, the leg's duration.
 pub const N_IN: usize = 9;
 
-/// Scales of ground speed (m/s), turn rate (°/s) and climb rates (m/s).
+// Scales of ground speed (m/s), turn rate (°/s) and climb rates (m/s).
 const SPEED_SCALE: f64 = 10.0;
 const TURN_SCALE: f64 = 15.0;
 const VARIO_SCALE: f64 = 2.0;

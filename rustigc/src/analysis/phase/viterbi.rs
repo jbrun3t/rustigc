@@ -3,10 +3,10 @@
 //! The highest-scoring path of a linear-chain CRF whose edge scores change at every fix.
 //!
 //! The HMM crates decode with one transition matrix for the whole sequence; here each fix has its
-//! own, so the decoder is written out. It follows igc-phase-nn's `crf.decode` operation for
-//! operation, in f32, so both pick the same path.
+//! own, so the decoder is written out. It runs in f32, renormalising its running scores at every
+//! fix, and keeps the lowest state on a tie.
 
-/// Edge score of a forbidden step, as `crf.edges` sets it.
+/// Edge score of a forbidden step: low enough that no best path takes one.
 const FORBIDDEN: f32 = -1e4;
 
 /// States (n) maximising `e[0, y0] + Σ t[i, y(i-1), yi] + e[i, yi]`, of emissions `e` (n × S) and

@@ -1,109 +1,135 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! The weights of a phase model, as igc-phase-nn's `export_rust.py` writes them.
-//!
-//! Little-endian: u32 magic `IGCN`, version, inputs, channels, groups, kernel, levels, states,
-//! forbidden steps, then the steps as (from, to) u32 pairs; then f32 arrays in PyTorch's layouts:
-//! expansion (C, inputs) and (C), each block (C, C / groups, kernel) and (C), emission (S, C) and
-//! (S), edge (S², C) and (S²). The arrays are read as native f32: the crate assumes a
-//! little-endian target.
+//! The phase model's file, in safetensors. Tensors, each a `.weight` and a `.bias`, in float16
+//! or float32: `expand` (C, inputs, 1), `stack.{2i}.body.0` (C, C / groups, kernel) for block i,
+//! `emit` (S, C) and `trans` (S², C). Metadata: `arch` (`tcn-qg`), `states` (their names,
+//! comma-separated) and `forbidden` (the steps no path may take, `from>to` state indices,
+//! comma-separated). Read into a [`Network`] whose layers are laid out for [`net`](super::net).
+
+use half::f16;
+use safetensors::{Dtype, SafeTensors};
 
 use super::inputs::N_IN;
+use super::net::{Layer, Network, OUTS, Outputs};
 
-const MAGIC: &[u8; 4] = b"IGCN";
-const VERSION: u32 = 1;
+/// The network in `bytes`; an error names what does not match.
+pub fn load(bytes: &[u8]) -> Result<Network, String> {
+    let file = SafeTensors::deserialize(bytes).map_err(|e| e.to_string())?;
+    let (_, header) = SafeTensors::read_metadata(bytes).map_err(|e| e.to_string())?;
+    let meta = header.metadata().clone().unwrap_or_default();
+    let field = |key: &str| meta.get(key).map(String::as_str).unwrap_or_default();
+    if field("arch") != "tcn-qg" {
+        return Err(format!("a {:?} model, not tcn-qg", field("arch")));
+    }
 
-/// One layer's weight and bias, flat, in PyTorch's layout.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Layer {
-    pub weight: Vec<f32>,
-    pub bias: Vec<f32>,
-}
-
-/// A `tcn-qg` network: a 1×1 expansion of the inputs to `channels`, `levels` residual blocks of
-/// a convolution in `groups` groups of dilation 1, 2, 4… then ReLU, the channels interleaved
-/// before every block but the first, and two linear heads.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Weights {
-    pub channels: usize,
-    pub groups: usize,
-    pub kernel: usize,
-    pub states: usize,
-    /// Steps (from, to) no path may take.
-    pub forbidden: Vec<(usize, usize)>,
-    pub expand: Layer,
-    pub blocks: Vec<Layer>,
-    pub emit: Layer,
-    pub trans: Layer,
-}
-
-impl Weights {
-    /// The weights in `bytes`; an error names what does not match the format.
-    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.get(..4) != Some(MAGIC) {
-            return Err("not a phase model".into());
-        }
-        let mut at = 4;
-        let mut word = || -> Result<usize, String> {
-            let w = bytes.get(at..at + 4).ok_or("truncated header")?;
-            at += 4;
-            Ok(u32::from_le_bytes(w.try_into().unwrap()) as usize)
+    let tensor = |name: &str, dims: usize| -> Result<(Vec<usize>, Vec<f32>), String> {
+        let t = file.tensor(name).map_err(|e| format!("{name}: {e}"))?;
+        let values = match t.dtype() {
+            Dtype::F32 => bytemuck::pod_collect_to_vec(t.data()),
+            Dtype::F16 => bytemuck::pod_collect_to_vec::<u8, f16>(t.data())
+                .into_iter()
+                .map(f16::to_f32)
+                .collect(),
+            _ => Vec::new(),
         };
-        if word()? != VERSION as usize {
-            return Err("unknown version".into());
+        if values.is_empty() || t.shape().len() != dims {
+            return Err(format!("{name}: {:?} {:?}", t.dtype(), t.shape()));
         }
-        let n_in = word()?;
-        let [channels, groups, kernel, levels, states, n_forbidden] =
-            [word()?, word()?, word()?, word()?, word()?, word()?];
-        if n_in != N_IN || groups == 0 || channels % groups != 0 || kernel % 2 == 0 {
+        Ok((t.shape().to_vec(), values))
+    };
+    let layer = |name: &str, dims: usize, groups: usize| -> Result<Layer, String> {
+        let (shape, weight) = tensor(&format!("{name}.weight"), dims)?;
+        let (_, bias) = tensor(&format!("{name}.bias"), 1)?;
+        if bias.len() != shape[0] {
             return Err(format!(
-                "{n_in} inputs, {channels} channels in {groups} groups, kernel {kernel}"
+                "{name}: {} biases for {} outputs",
+                bias.len(),
+                shape[0]
             ));
         }
-        let forbidden = (0..n_forbidden)
-            .map(|_| Ok((word()?, word()?)))
-            .collect::<Result<Vec<_>, String>>()?;
+        Ok(blocks(&weight, &bias, shape[1..].iter().product(), groups))
+    };
 
-        let c = channels;
-        let block = c * (c / groups) * kernel;
-        let expected = c * (N_IN + 1)
-            + levels * (block + c)
-            + states * (c + 1)
-            + states * states * (c + 1);
-        if bytes.len() - at != 4 * expected {
-            return Err(format!(
-                "{} bytes of weights, {} expected",
-                bytes.len() - at,
-                4 * expected
-            ));
+    let (shape, _) = tensor("expand.weight", 3)?;
+    let channels = shape[0];
+    if shape[1..] != [N_IN, 1] {
+        return Err(format!("expand.weight: {shape:?} for {N_IN} inputs"));
+    }
+    let expand = layer("expand", 3, 1)?;
+
+    // Block i is `stack.{2i}`: the odd items of `stack` are the interleaves, which hold no weights.
+    let block = |level: usize| format!("stack.{}.body.0", 2 * level);
+    let (shape, _) = tensor(&format!("{}.weight", block(0)), 3)?;
+    let (groups, kernel) = (channels / shape[1], shape[2]);
+    if shape[0] != channels || channels % shape[1] != 0 || kernel % 2 == 0 {
+        return Err(format!(
+            "{}.weight: {shape:?} for {channels} channels",
+            block(0)
+        ));
+    }
+    let blocks = (0..)
+        .map(block)
+        .take_while(|name| file.tensor(&format!("{name}.weight")).is_ok())
+        .map(|name| layer(&name, 3, groups))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let emit = layer("emit", 2, 1)?;
+    let trans = layer("trans", 2, 1)?;
+    let states = emit.channels;
+    if trans.channels != states * states || field("states").split(',').count() != states {
+        return Err(format!("{states} emissions, {} edges", trans.channels));
+    }
+    let forbidden = field("forbidden")
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|step| forbidden_step(step, states))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(Network {
+        expand,
+        blocks,
+        emit,
+        trans,
+        groups,
+        kernel,
+        states,
+        forbidden,
+    })
+}
+
+/// A step `from>to` of state indices below `states`.
+fn forbidden_step(step: &str, states: usize) -> Result<(usize, usize), String> {
+    let index = |s: &str| s.parse::<usize>().ok().filter(|i| *i < states);
+    match step.split_once('>').map(|(a, b)| (index(a), index(b))) {
+        Some((Some(a), Some(b))) => Ok((a, b)),
+        _ => Err(format!("forbidden step {step:?}")),
+    }
+}
+
+/// A layer of `weight` (outputs × `terms`, row-major) and `bias`, its outputs falling in `groups`
+/// groups, in blocks of [`OUTS`] outputs within a group: the layout `net::weighted_sum` reads.
+fn blocks(weight: &[f32], bias: &[f32], terms: usize, groups: usize) -> Layer {
+    let per = bias.len() / groups;
+    let mut outputs = Vec::new();
+    for group in 0..groups {
+        for first in (group * per..(group + 1) * per).step_by(OUTS) {
+            let count = OUTS.min((group + 1) * per - first);
+            let pick = |f: &dyn Fn(usize) -> f32| -> [f32; OUTS] {
+                std::array::from_fn(|o| if o < count { f(first + o) } else { 0.0 })
+            };
+            outputs.push(Outputs {
+                first,
+                count,
+                group,
+                bias: pick(&|o| bias[o]),
+                weights: (0..terms)
+                    .map(|k| pick(&|o| weight[o * terms + k]))
+                    .collect(),
+            });
         }
-        // Copied into an f32 vector: `include_bytes!` gives no alignment to cast in place.
-        let floats: Vec<f32> = bytemuck::pod_collect_to_vec(&bytes[at..]);
-        let mut rest = floats.as_slice();
-        let mut layer = |weights: usize, biases: usize| {
-            let (weight, after) = rest.split_at(weights);
-            let (bias, after) = after.split_at(biases);
-            rest = after;
-            Layer {
-                weight: weight.to_vec(),
-                bias: bias.to_vec(),
-            }
-        };
-        let expand = layer(c * N_IN, c);
-        let blocks = (0..levels).map(|_| layer(block, c)).collect();
-        let emit = layer(states * c, states);
-        let trans = layer(states * states * c, states * states);
-
-        Ok(Weights {
-            channels,
-            groups,
-            kernel,
-            states,
-            forbidden,
-            expand,
-            blocks,
-            emit,
-            trans,
-        })
+    }
+    Layer {
+        channels: bias.len(),
+        outputs,
     }
 }

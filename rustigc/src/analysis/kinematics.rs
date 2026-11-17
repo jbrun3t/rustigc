@@ -44,8 +44,8 @@ pub struct Kinematics {
 impl Kinematics {
     /// The kinematics of `track`.
     ///
-    /// Computed in passes over whole arrays, each free of state carried from fix to fix, so the
-    /// compiler can vectorise them.
+    /// Computed in passes over whole arrays, none carrying state from one fix to the next, which
+    /// leaves the compiler free to vectorise them.
     pub fn new(track: &[Fix]) -> Self {
         let n = track.len();
         if n == 0 {
@@ -60,7 +60,7 @@ impl Kinematics {
             track.iter().map(|fix| projection.project(fix)).collect();
         let baro = baro_sign(track);
 
-        // Seconds of each timestamp first, as the training features compute them.
+        // Seconds of each timestamp first, then their difference: the model was trained on these.
         let t: Vec<f64> = track
             .iter()
             .map(|f| f64::from(f.timestamp) / 1000.0)

@@ -21,6 +21,8 @@ geojson = ["dep:geojson"]
 [dependencies]
 btoi = "0.5"
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+half = { version = "2", default-features = false, features = ["bytemuck"] }
+safetensors = { version = "0.8", default-features = false, features = ["alloc"] }
 wide = "1"
 geographiclib-rs = "0.2"
 geojson = { version = "1.0", default-features = false, optional = true }
