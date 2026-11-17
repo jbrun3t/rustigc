@@ -3,3 +3,5 @@
 //! Data derived from a track.
 
 pub mod flight;
+pub mod kinematics;
+pub mod phase;

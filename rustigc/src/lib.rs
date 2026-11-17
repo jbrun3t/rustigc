@@ -79,6 +79,8 @@ mod score;
 mod utils;
 
 pub use analysis::flight::{Flight, FlightDetection, FlightSelection};
+#[doc(hidden)]
+pub use analysis::phase::stages as phase_stages;
 pub use decode::{
     Declaration, Extensions, Fix, Header, HeaderData, HeaderOrigin, RawFix, Record,
     RecordExtension, Recorder, Task, TextEvent, TimedEvent, TurnPoint,

@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Flight sections of a track, detected from ground speed.
+//! Flight sections of a track, from the states of the phase model ([`phase`]).
 
-use log::{debug, warn};
+use log::debug;
 use serde::{Deserialize, Serialize};
 
 use crate::Fix;
-use crate::utils::geometry::{Flat, PointDistance};
-use crate::utils::projector::CheapProjection;
-
-/// Ground speed, in m/s, at or above which a fix counts as flying: ~15 km/h.
-const FGSLIM: f64 = 4.2;
-
-/// Milliseconds a track must hold above `FGSLIM` to count as flying.
-const TTHRES: f64 = 30_000.0;
-
-/// Longest time gap, in milliseconds, a flight may contain; a longer one splits the track.
-/// FIXME: different rulesets, different rules
-const MAX_GAP: f64 = 300_000.0;
+use crate::analysis::phase::{self, GROUND};
 
 /// One flight section, as fix indices into the track it was detected in.
 ///
@@ -27,16 +16,17 @@ const MAX_GAP: f64 = 300_000.0;
 /// [`Log::score`]: crate::Log::score
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Flight {
-    /// Takeoff, as an index into the track.
+    /// Takeoff: the first fix in flight, as an index into the track.
     pub start: usize,
-    /// Landing, as an index into the track.
+    /// Landing: the first fix on the ground after the flight, or the last fix of a track that
+    /// ends in flight, as an index into the track.
     pub stop: usize,
 }
 
 /// Flight detection over a track, implemented for `[Fix]`.
 pub trait FlightDetection {
-    /// Flight sections of this track, at most one per stretch free of a gap longer than five
-    /// minutes. Empty when nothing was detected.
+    /// Flight sections of this track, in order: each run of fixes the phase model does not
+    /// call ground. Empty when nothing was detected.
     ///
     /// ```no_run
     /// use rustigc::{FlightDetection, Log};
@@ -52,7 +42,7 @@ pub trait FlightDetection {
 
 impl FlightDetection for [Fix] {
     fn flights(&self) -> Vec<Flight> {
-        detect_flights(self, MAX_GAP)
+        detect_flights(self)
     }
 }
 
@@ -68,129 +58,51 @@ impl FlightSelection for [Flight] {
     }
 }
 
-/// Flight sections of `track`, at most one per stretch free of a gap longer than `max_gap`.
-fn detect_flights(track: &[Fix], max_gap: f64) -> Vec<Flight> {
-    if track.is_empty() {
-        return Vec::new();
-    }
-
-    // The projection's scale depends on latitude only, and only differences of projected points
-    // are read, so the origin's longitude cancels out and the antimeridian needs no unwrapping.
-    let (south, north) = track.iter().fold((f64::MAX, f64::MIN), |(s, n), fix| {
-        (s.min(fix.lat), n.max(fix.lat))
-    });
-    let projection = CheapProjection::new(&[(south + north) / 2.0, track[0].lon]);
-    let mut bad: usize = 0;
-
-    let flatp: Vec<[f64; 2]> = track
-        .iter()
-        .map(|fix| {
-            let point: [f64; 2] = projection.project(fix);
-            point
-        })
-        .collect();
-
-    // Ground speed in m/s; `t` and `dt` are milliseconds.
-    let t: Vec<f64> = track.iter().map(|fix| fix.timestamp as f64).collect();
-    let d: Vec<f64> = flatp
-        .windows(2)
-        .map(|w| Flat::distance(&w[0], &w[1]))
-        .collect();
-    let dt: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
-
-    let gs: Vec<f64> = d
-        .iter()
-        .zip(dt.iter())
-        .map(|(dist, duration)| {
-            if *duration > 0.0 {
-                dist / (duration / 1000.0)
-            } else {
-                bad += 1;
-                0.0
-            }
-        })
-        .collect();
-
-    if bad > 0 {
-        warn!("{bad} fix interval(s) carry no time, ground speed read as 0");
-    }
-
-    // Each gap-free stretch is detected on its own, so no speed or smoothing spans a gap. The last
-    // cut closes the final stretch.
-    let mut cuts: Vec<usize> = dt
-        .iter()
-        .enumerate()
-        .filter(|(_, gap)| **gap > max_gap)
-        .map(|(i, _)| i)
-        .collect();
-    cuts.push(gs.len());
-
-    let mut flights = Vec::new();
-    let mut first = 0;
-    for cut in cuts {
-        // `detect` works in the slice's own index space, hence the shift back
-        flights.extend(
-            detect(&gs[first..cut], &dt[first..cut])
-                .iter()
-                .map(|f| Flight {
-                    start: f[0] + first,
-                    stop: f[1] + first,
-                }),
-        );
-        first = cut + 1;
-    }
-
+/// Each run of fixes of `track` whose state is not ground.
+fn detect_flights(track: &[Fix]) -> Vec<Flight> {
+    let flights = runs(&phase::states(track));
     debug!("Detected flights: {flights:?}");
-
     flights
 }
 
-/// The flight in one gap-free stretch: from the first run holding at least `FGSLIM` for `TTHRES`,
-/// to the first slow sample after the last fast one, or the last sample. Empty when no run holds
-/// that long.
-// FIXME: crude ground-speed detection, to replace with a real detector.
-fn detect(gs: &[f64], dt: &[f64]) -> Vec<[usize; 2]> {
-    let mut result = Vec::new();
-
-    // Ground speed averaged over 5 intervals.
-    let sgs: Vec<f64> = gs.windows(5).map(|w| w.iter().sum::<f64>() / 5.0).collect();
-
-    let mut held = 0.0;
-    let mut start = 0;
-
-    for (i, gs) in sgs.iter().enumerate() {
-        if *gs >= FGSLIM {
-            if held == 0.0 {
-                start = i;
+/// Each run of `states` other than [`GROUND`], up to the first ground state after it or the
+/// last state.
+fn runs(states: &[usize]) -> Vec<Flight> {
+    let mut flights = Vec::new();
+    let mut start = None;
+    for (i, state) in states.iter().enumerate() {
+        match (start, *state == GROUND) {
+            (None, false) => start = Some(i),
+            (Some(first), true) => {
+                flights.push(Flight {
+                    start: first,
+                    stop: i,
+                });
+                start = None;
             }
-            held += dt[i];
-            if held >= TTHRES {
-                break;
-            }
-        } else {
-            held = 0.0;
+            _ => {}
         }
     }
-
-    if held < TTHRES {
-        return result;
+    if let Some(first) = start {
+        flights.push(Flight {
+            start: first,
+            stop: states.len() - 1,
+        });
     }
+    flights
+}
 
-    let mut count = 0;
-    let mut stop = start;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for (i, gs) in sgs.iter().enumerate().skip(start) {
-        if *gs < FGSLIM {
-            if count == 0 {
-                stop = i;
-            }
-            count += 1;
-        } else {
-            count = 0;
-            stop = i;
-        }
+    #[test]
+    fn runs_of_flight() {
+        let flight = |start, stop| Flight { start, stop };
+
+        assert_eq!(runs(&[]), []);
+        assert_eq!(runs(&[0, 0, 0]), []);
+        assert_eq!(runs(&[0, 1, 1, 0, 0, 1, 0]), [flight(1, 3), flight(5, 6)]);
+        assert_eq!(runs(&[1, 1, 0, 1]), [flight(0, 2), flight(3, 3)]);
     }
-
-    result.push([start, stop]);
-    result
 }
