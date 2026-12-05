@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rustigc::{Flight, FlightDetection, FlightSelection, Log, Ruleset};
+use rustigc::{Flight, FlightDetection, FlightSelection, Log, Ruleset, phase_stages};
 use rustigc_test_data::real;
 use std::hint::black_box;
 use std::time::Duration;
@@ -63,6 +63,31 @@ fn bench_analysis(c: &mut Criterion) {
     group.finish();
 }
 
+/// The two stages of flight detection that dominate it, apart: the phase network, from the
+/// inputs to the scores, and the Viterbi decoder, from the scores to the states.
+fn bench_phase(c: &mut Criterion) {
+    let files = load_test_files(PARSING_FILES);
+    let logs = parse_logs(&files);
+
+    let mut group = c.benchmark_group("phase");
+    for (name, log) in &logs {
+        let x = phase_stages::inputs(&log.track);
+        let (e, t) = phase_stages::scores(&x);
+        group.bench_with_input(BenchmarkId::new("network", name), &x, |b, x| {
+            b.iter(|| phase_stages::scores(black_box(x)));
+        });
+        group.bench_with_input(
+            BenchmarkId::new("viterbi", name),
+            &(e, t),
+            |b, (e, t)| {
+                b.iter(|| phase_stages::decode(black_box(e), black_box(t)));
+            },
+        );
+    }
+
+    group.finish();
+}
+
 const SCORING_FILES: &[(&str, &str)] = &[
     ("plouf", "free-06.igc"),
     ("local", "triangle-02.igc"),
@@ -101,6 +126,7 @@ criterion_group! {
     targets =
         bench_log_parsing,
         bench_analysis,
+        bench_phase,
         bench_score,
 }
 
