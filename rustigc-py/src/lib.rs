@@ -9,7 +9,6 @@ use numpy::{PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyTuple};
-use rustigc::FlightDetection;
 
 /// A parsed IGC log, as Rust holds it.
 ///
@@ -127,7 +126,7 @@ impl PyLog {
     /// The detected flight sections, as a JSON array, empty when none is found.
     #[pyo3(text_signature = "($self)")]
     fn flights(&self, py: Python<'_>) -> PyResult<String> {
-        let flights = py.detach(|| self.inner.track.flights());
+        let flights = py.detach(|| self.inner.flights());
 
         serde_json::to_string(&flights).map_err(|e| {
             PyValueError::new_err(format!("Failed to serialize flights: {e}"))

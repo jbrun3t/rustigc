@@ -6,7 +6,7 @@
 //! follow them. No map crosses: `serde_wasm_bindgen` makes one a `Map`, which `JSON.stringify`
 //! prints as `{}`, so headers are read one key at a time with `header`.
 
-use rustigc::{FlightDetection, FlightSelection, TrackLine};
+use rustigc::{Flight, TrackLine};
 use wasm_bindgen::prelude::*;
 
 /// Types for the generated `.d.ts`. They mirror the core's serde derives field for field.
@@ -171,15 +171,14 @@ impl Log {
     /// Flight sections detected in the track, empty when none is found.
     #[wasm_bindgen(unchecked_return_type = "Flight[]")]
     pub fn flights(&self) -> Result<JsValue, JsError> {
-        Ok(serde_wasm_bindgen::to_value(&self.inner.track.flights())?)
+        Ok(serde_wasm_bindgen::to_value(&self.inner.flights())?)
     }
 
     /// The longest detected flight by fix span, or `undefined` when there is none.
     #[wasm_bindgen(unchecked_return_type = "Flight | undefined")]
     pub fn longest_flight(&self) -> Result<JsValue, JsError> {
-        Ok(serde_wasm_bindgen::to_value(
-            &self.inner.track.flights().longest(),
-        )?)
+        let flights = self.inner.flights();
+        Ok(serde_wasm_bindgen::to_value(&Flight::longest(&flights))?)
     }
 
     /// Score `window` against every rule of `ruleset` and report the best.
@@ -198,7 +197,7 @@ impl Log {
         };
 
         let window = given
-            .or_else(|| self.inner.track.flights().longest().copied())
+            .or_else(|| Flight::longest(&self.inner.flights()).copied())
             .ok_or_else(|| JsError::new("no flight detected, pass an explicit window"))?;
 
         let scored = self

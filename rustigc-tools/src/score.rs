@@ -173,7 +173,7 @@ fn main() -> io::Result<()> {
 
     let window = args
         .window
-        .or_else(|| log.track.flights().longest().map(|f| (f.start, f.stop)));
+        .or_else(|| Flight::longest(&log.flights()).map(|f| (f.start, f.stop)));
     let scored = window.and_then(|(start, stop)| {
         log.score(&ruleset, start, stop).unwrap_or_else(|e| {
             eprintln!("Could not score: {e}");

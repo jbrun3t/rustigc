@@ -9,10 +9,7 @@ use super::geometry::{
 };
 use super::iter::pairs;
 use crate::score::round_mm;
-use crate::{
-    Fix, Flight, FlightDetection, FlightSelection, Log, Ruleset, ScoreError,
-    ScoringResult, TrackError,
-};
+use crate::{Fix, Flight, Log, Ruleset, ScoreError, ScoringResult, TrackError};
 
 /// Header codes copied into the `metadata` feature.
 const LABELS: [&str; 1] = ["PLT"];
@@ -370,7 +367,7 @@ impl Log {
     /// [`ScoreError::Track`] only through a detected window this log's track does not hold, which
     /// would be a bug in detection.
     pub fn describe(&self, ruleset: &Ruleset) -> Result<FeatureCollection, ScoreError> {
-        let window = self.track.flights().longest().copied();
+        let window = Flight::longest(&self.flights()).copied();
         let scored = window
             .map(|w| self.score(ruleset, w.start, w.stop))
             .transpose()?

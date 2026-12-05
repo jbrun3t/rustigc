@@ -1,108 +1,64 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Flight sections of a track, from the states of the phase model ([`phase`]).
+//! The flight sections of a track. The states of the phase model ([`phase`]) give them.
 
-use log::debug;
 use serde::{Deserialize, Serialize};
 
-use crate::Fix;
+use crate::Log;
 use crate::analysis::phase::{self, GROUND};
 
-/// One flight section, as fix indices into the track it was detected in.
+/// One flight section. `start` and `stop` are indices of fixes in the track where the section was
+/// found.
 ///
-/// The window [`Log::score`] takes. With the `geojson` feature it is also a layer `Log::export`
-/// can draw.
-///
-/// [`Log::score`]: crate::Log::score
+/// [`Log::flights`] finds the sections of a track and [`Flight::longest`] picks one.
+/// [`Log::score`] takes a `Flight` as its window. With the `geojson` feature, `Log::export` can
+/// also draw it as a layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Flight {
-    /// Takeoff: the first fix in flight, as an index into the track.
+    /// The takeoff: the index of the first fix in flight.
     pub start: usize,
-    /// Landing: the first fix on the ground after the flight, or the last fix of a track that
-    /// ends in flight, as an index into the track.
+    /// The landing: the index of the first fix on the ground after the flight. If the track ends in
+    /// flight, it is the index of the last fix.
     pub stop: usize,
 }
 
-/// Flight detection over a track, implemented for `[Fix]`.
-pub trait FlightDetection {
-    /// Flight sections of this track, in order: each run of fixes the phase model does not
-    /// call ground. Empty when nothing was detected.
+impl Log {
+    /// Returns the flight sections of the track, in order. A flight section is a run of
+    /// consecutive fixes that the phase model does not put on the ground. The result is empty if
+    /// the model finds no flight.
     ///
     /// ```no_run
-    /// use rustigc::{FlightDetection, Log};
+    /// use rustigc::Log;
     ///
     /// let log = Log::new(&std::fs::read("flight.igc")?)?;
-    /// for flight in log.track.flights() {
+    /// for flight in log.flights() {
     ///     println!("{}..{}", flight.start, flight.stop);
     /// }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    fn flights(&self) -> Vec<Flight>;
-}
+    pub fn flights(&self) -> Vec<Flight> {
+        let states = phase::states(&self.track);
+        let n = states.len();
+        // The first fix from `from` whose state satisfies `wanted`.
+        let next = |from: usize, wanted: fn(usize) -> bool| {
+            (from..n).find(|&i| wanted(states[i]))
+        };
 
-impl FlightDetection for [Fix] {
-    fn flights(&self) -> Vec<Flight> {
-        detect_flights(self)
-    }
-}
-
-/// Picking one section out of a detection result, implemented for `[Flight]`.
-pub trait FlightSelection {
-    /// Longest section by fix span, `None` when there is none.
-    fn longest(&self) -> Option<&Flight>;
-}
-
-impl FlightSelection for [Flight] {
-    fn longest(&self) -> Option<&Flight> {
-        self.iter().max_by_key(|f| f.stop - f.start)
-    }
-}
-
-/// Each run of fixes of `track` whose state is not ground.
-fn detect_flights(track: &[Fix]) -> Vec<Flight> {
-    let flights = runs(&phase::states(track));
-    debug!("Detected flights: {flights:?}");
-    flights
-}
-
-/// Each run of `states` other than [`GROUND`], up to the first ground state after it or the
-/// last state.
-fn runs(states: &[usize]) -> Vec<Flight> {
-    let mut flights = Vec::new();
-    let mut start = None;
-    for (i, state) in states.iter().enumerate() {
-        match (start, *state == GROUND) {
-            (None, false) => start = Some(i),
-            (Some(first), true) => {
-                flights.push(Flight {
-                    start: first,
-                    stop: i,
-                });
-                start = None;
-            }
-            _ => {}
+        let mut flights = Vec::new();
+        let mut from = 0;
+        while let Some(start) = next(from, |state| state != GROUND) {
+            // A track that ends in flight has no landing: the section stops at the last fix.
+            let stop = next(start, |state| state == GROUND).unwrap_or(n - 1);
+            flights.push(Flight { start, stop });
+            from = stop + 1;
         }
+        flights
     }
-    if let Some(first) = start {
-        flights.push(Flight {
-            start: first,
-            stop: states.len() - 1,
-        });
-    }
-    flights
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runs_of_flight() {
-        let flight = |start, stop| Flight { start, stop };
-
-        assert_eq!(runs(&[]), []);
-        assert_eq!(runs(&[0, 0, 0]), []);
-        assert_eq!(runs(&[0, 1, 1, 0, 0, 1, 0]), [flight(1, 3), flight(5, 6)]);
-        assert_eq!(runs(&[1, 1, 0, 1]), [flight(0, 2), flight(3, 3)]);
+impl Flight {
+    /// Returns the section with the most fixes, or `None` if `flights` is empty.
+    pub fn longest(flights: &[Flight]) -> Option<&Flight> {
+        flights.iter().max_by_key(|f| f.stop - f.start)
     }
 }

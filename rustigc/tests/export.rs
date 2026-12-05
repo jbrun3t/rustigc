@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use rustigc::{FlightDetection, FlightSelection, Log, Ruleset, TrackError, TrackLine};
+use rustigc::{Flight, Log, Ruleset, TrackError, TrackLine};
 use rustigc_test_data::real;
 use serde_json::Value;
 
@@ -82,7 +82,7 @@ fn describe_fai_01() {
 #[test]
 fn export_layer_out_of_range() {
     let log = Log::new(&fixture("fai-01")).unwrap();
-    let window = log.track.flights().longest().copied().unwrap();
+    let window = Flight::longest(&log.flights()).copied().unwrap();
     let scored = log
         .score(
             &Ruleset::preset("xcontest").unwrap(),

@@ -2,7 +2,7 @@
 
 //! Parsing and flight detection over the real fixtures.
 
-use rustigc::{FlightDetection, FlightSelection, Log};
+use rustigc::{Flight, Log};
 use rustigc_test_data::{for_each_fixture, real, stem_of};
 
 use std::fs;
@@ -49,8 +49,8 @@ fn flight_window_stops_at_time_gap() {
     let path = real().join("problem-time-gaps.igc");
     let log = fixture_parse_file(&path);
 
-    let flights = log.track.flights();
-    let flight = flights.longest().expect("a flight is detected");
+    let flights = log.flights();
+    let flight = Flight::longest(&flights).expect("a flight is detected");
 
     assert!(
         flight.stop <= 3103,
@@ -70,8 +70,8 @@ fn flight_window_of_fai_01() {
     assert_eq!(log.headers["PLT"].text, "Mike Young");
     assert_eq!(log.headers["GTY"].text, "Ventus 3T");
 
-    let flights = log.track.flights();
-    let flight = flights.longest().expect("a flight is detected");
+    let flights = log.flights();
+    let flight = Flight::longest(&flights).expect("a flight is detected");
 
     assert_eq!((flight.start, flight.stop), (125, 25425));
 }

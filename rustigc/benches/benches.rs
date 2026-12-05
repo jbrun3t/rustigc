@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use rustigc::{Flight, FlightDetection, FlightSelection, Log, Ruleset, phase_stages};
+use rustigc::{Flight, Log, Ruleset, phase_stages};
 use rustigc_test_data::real;
 use std::hint::black_box;
 use std::time::Duration;
@@ -56,7 +56,7 @@ fn bench_analysis(c: &mut Criterion) {
     let mut group = c.benchmark_group("analysis");
     for (name, log) in &logs {
         group.bench_with_input(BenchmarkId::from_parameter(name), log, |b, log| {
-            b.iter(|| black_box(log).track.flights());
+            b.iter(|| black_box(log).flights());
         });
     }
 
@@ -104,8 +104,8 @@ fn bench_score(c: &mut Criterion) {
     let mut group = c.benchmark_group("score");
     for (name, log) in &logs {
         // Resolved outside the loop: the bench measures scoring, not flight detection
-        let flights = log.track.flights();
-        let Some(&Flight { start, stop }) = flights.longest() else {
+        let flights = log.flights();
+        let Some(&Flight { start, stop }) = Flight::longest(&flights) else {
             continue;
         };
 

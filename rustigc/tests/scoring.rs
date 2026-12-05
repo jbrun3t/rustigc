@@ -6,7 +6,7 @@
 
 use std::fs;
 
-use rustigc::{FlightDetection, FlightSelection, Log, Ruleset, Scorer, ScoringResult};
+use rustigc::{Flight, Log, Ruleset, Scorer, ScoringResult};
 use rustigc_test_data::{for_each_fixture, real, stem_of};
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ fn window_of(expected: &Value, log: &Log) -> Option<(usize, usize)> {
         (Some(t), Some(l)) => {
             Some((t.as_u64().unwrap() as usize, l.as_u64().unwrap() as usize))
         }
-        _ => log.track.flights().longest().map(|f| (f.start, f.stop)),
+        _ => Flight::longest(&log.flights()).map(|f| (f.start, f.stop)),
     }
 }
 

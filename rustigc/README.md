@@ -9,14 +9,14 @@ cargo add rustigc
 ```
 
 ```rust
-use rustigc::{FlightDetection, FlightSelection, Log, Ruleset};
+use rustigc::{Flight, Log, Ruleset};
 
 let log = Log::new(&std::fs::read("flight.igc")?)?;
 
 println!("{} — {} fixes", log.headers["PLT"].text, log.track.len());
 
-let flights = log.track.flights();
-let flight = flights.longest().expect("no flight detected");
+let flights = log.flights();
+let flight = Flight::longest(&flights).expect("no flight detected");
 
 let xcontest = Ruleset::preset("xcontest")?;
 if let Some(result) = log.score(&xcontest, flight.start, flight.stop)? {

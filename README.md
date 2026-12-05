@@ -41,13 +41,13 @@ rustigc/
 ### Rust Library
 
 ```rust
-use rustigc::{FlightDetection, FlightSelection, Log, Ruleset};
+use rustigc::{Flight, Log, Ruleset};
 
 let log = Log::new(&std::fs::read("flight.igc")?)?;
 println!("Pilot: {}", log.headers["PLT"].text);
 
-let flights = log.track.flights();
-let flight = flights.longest().expect("no flight detected");
+let flights = log.flights();
+let flight = Flight::longest(&flights).expect("no flight detected");
 if let Some(score) = log.score(&Ruleset::preset("xcontest")?, flight.start, flight.stop)? {
     println!("{}: {} points", score.description, score.score);
 }

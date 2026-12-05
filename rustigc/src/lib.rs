@@ -29,17 +29,17 @@
 //!
 //! # Scoring
 //!
-//! Scoring works on a fix window: [`FlightDetection::flights`] cuts a track into [`Flight`]
-//! sections and [`FlightSelection::longest`] picks one. [`Log::score`] scores that window against
-//! a [`Ruleset`] and reports the best rule as a [`ScoringResult`]. [`Ruleset::preset`] reads an
-//! embedded one, [`Ruleset::from_json`] a caller's.
+//! Scoring works on a fix window: [`Log::flights`] cuts a track into [`Flight`] sections and
+//! [`Flight::longest`] picks one. [`Log::score`] scores that window against a [`Ruleset`] and
+//! reports the best rule as a [`ScoringResult`]. [`Ruleset::preset`] reads an embedded one,
+//! [`Ruleset::from_json`] a caller's.
 //!
 //! ```no_run
-//! use rustigc::{FlightDetection, FlightSelection, Log, Ruleset};
+//! use rustigc::{Flight, Log, Ruleset};
 //!
 //! let log = Log::new(&std::fs::read("flight.igc")?)?;
-//! let flights = log.track.flights();
-//! let flight = flights.longest().expect("no flight detected");
+//! let flights = log.flights();
+//! let flight = Flight::longest(&flights).expect("no flight detected");
 //!
 //! let xcontest = Ruleset::preset("xcontest")?;
 //! if let Some(result) = log.score(&xcontest, flight.start, flight.stop)? {
@@ -78,7 +78,7 @@ mod rawlog;
 mod score;
 mod utils;
 
-pub use analysis::flight::{Flight, FlightDetection, FlightSelection};
+pub use analysis::flight::Flight;
 #[doc(hidden)]
 pub use analysis::phase::stages as phase_stages;
 pub use decode::{
