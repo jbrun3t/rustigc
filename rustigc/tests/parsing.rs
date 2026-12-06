@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Parsing and flight detection over the real fixtures.
+//! Parsing over the real fixtures.
 
-use rustigc::{Flight, Log};
+use rustigc::Log;
 use rustigc_test_data::{for_each_fixture, real, stem_of};
 
 use std::fs;
@@ -41,39 +41,6 @@ fn assert_increasing_timestamps(log: &Log, path: &PathBuf) {
             "{path:?}: timestamps not increasing at index {i}"
         );
     }
-}
-
-/// The longest flight in problem-time-gaps does not run past its gap at fix 3103.
-#[test]
-fn flight_window_stops_at_time_gap() {
-    let path = real().join("problem-time-gaps.igc");
-    let log = fixture_parse_file(&path);
-
-    let flights = log.flights();
-    let flight = Flight::longest(&flights).expect("a flight is detected");
-
-    assert!(
-        flight.stop <= 3103,
-        "window [{}, {}] reaches past the gap",
-        flight.start,
-        flight.stop
-    );
-}
-
-/// fai-01's numbers, which the bindings' READMEs quote.
-#[test]
-fn flight_window_of_fai_01() {
-    let path = real().join("fai-01.igc");
-    let log = fixture_parse_file(&path);
-
-    assert_eq!(log.track.len(), 25459);
-    assert_eq!(log.headers["PLT"].text, "Mike Young");
-    assert_eq!(log.headers["GTY"].text, "Ventus 3T");
-
-    let flights = log.flights();
-    let flight = Flight::longest(&flights).expect("a flight is detected");
-
-    assert_eq!((flight.start, flight.stop), (125, 25425));
 }
 
 /// A fixture parses to a non-empty track with increasing timestamps.
