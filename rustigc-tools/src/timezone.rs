@@ -13,7 +13,7 @@ use rustigc::{Fix, Log};
 
 /// Zoned instant, as [`LocalTime::at`] returns it. It is exported again so that a caller does not
 /// need a direct dependency on [`jiff`].
-pub use jiff::Zoned;
+pub use jiff::ZonedDateTime;
 
 /// Instant from which the timestamps of a track count, in the zone where the track starts.
 ///
@@ -29,7 +29,7 @@ pub use jiff::Zoned;
 /// assert_eq!(time.strftime("%H:%M:%S").to_string(), "13:01:35");
 /// # Ok::<(), rustigc::DecodeError>(())
 /// ```
-pub struct LocalTime(Zoned);
+pub struct LocalTime(ZonedDateTime);
 
 impl LocalTime {
     /// Creates the local time of `log`. Returns `None` if the log has no usable date.
@@ -43,17 +43,17 @@ impl LocalTime {
             .inspect_err(|e| warn!("Log states no usable date: {e}"))
             .ok()?;
 
-        Some(LocalTime(origin.to_zoned(zone(log))))
+        Some(LocalTime(origin.to_zoned_datetime(zone(log))))
     }
 
     /// Returns the local time at `timestamp`, a [`Fix::timestamp`](rustigc::Fix::timestamp) in
     /// milliseconds.
-    pub fn at(&self, timestamp: u32) -> Zoned {
+    pub fn at(&self, timestamp: u32) -> ZonedDateTime {
         &self.0 + SignedDuration::from_millis(i64::from(timestamp))
     }
 
     /// Returns the instant from which the timestamps count.
-    pub fn origin(&self) -> &Zoned {
+    pub fn origin(&self) -> &ZonedDateTime {
         &self.0
     }
 }
