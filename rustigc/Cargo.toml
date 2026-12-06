@@ -16,7 +16,11 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+default = ["runtime-avx2"]
 geojson = ["dep:geojson"]
+# The AVX2 + FMA kernel of the phase network. The code chooses it at run time, if the CPU has
+# both. The feature has an effect only on x86-64.
+runtime-avx2 = []
 
 [dependencies]
 btoi = "0.5"

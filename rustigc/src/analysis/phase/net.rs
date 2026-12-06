@@ -70,6 +70,12 @@
 //! these sums. [`Layer::write_sums`] writes them: this is the expansion. [`Layer::write_block`]
 //! applies the relu and adds the input: this is a block. [`Layer::head`] returns them as records.
 //!
+//! With the feature `runtime-avx2`, on x86-64, [`Layer::for_each_sums`] uses a second kernel if
+//! the CPU has AVX2 and FMA. This kernel computes [`ROW_STEP`] fixes at a time, with one fused
+//! multiply-add for each output and [`LANES`] fixes. It gives the same sums to the three
+//! functions, [`LANES`] fixes at a time. A fused multiply-add rounds one time, and thus the sums
+//! can differ from those of the portable kernel in the last bits.
+//!
 //! Example: a block has 16 channels in 2 groups, and 3 taps that are 4 fixes apart. This block has
 //! 4 tiles. Each tile has 24 terms:
 //!
@@ -92,14 +98,19 @@ use wide::f32x8;
 
 use super::inputs::N_IN;
 
-/// Number of fixes that the code computes together. It is the width of an `f32x8`. The weights of a
-/// layer are the same at every fix. Thus one multiply-add computes [`LANES`] fixes.
+/// Number of fixes in an `f32x8`. The weights of a layer are the same at every fix. Thus one
+/// multiply-add computes [`LANES`] fixes.
 const LANES: usize = 8;
 
-/// Number of output channels that the code computes together. Each output has its sum in one
-/// `f32x8`. Four sums use eight of the sixteen 4-lane registers of SSE2 (the baseline of x86-64)
-/// and of wasm simd128. Eight sums use all sixteen registers, and the compiler then moves values to
-/// memory.
+/// Number of fixes that the width of a row is a multiple of. The AVX2 kernel computes
+/// 2 · [`LANES`] fixes at a time.
+const ROW_STEP: usize = 2 * LANES;
+
+/// Number of output channels that the code computes together. In the portable kernel, each output
+/// has its sum in one `f32x8`. Four sums use eight of the sixteen 4-lane registers of SSE2 (the
+/// baseline of x86-64) and of wasm simd128. Eight sums use all sixteen registers, and the compiler
+/// then moves values to memory. The AVX2 kernel keeps two sums for each output, in eight of its
+/// sixteen 256-bit registers.
 const OUTS: usize = 4;
 
 /// The phase network, ready to compute.
@@ -352,7 +363,7 @@ fn shuffled(c: usize, channels: usize, groups: usize) -> usize {
 ///
 /// The zeros are the values before the first fix and after the last fix of the track. A term with a
 /// shift of `margin` fixes or less reads these zeros, and the code does not make a test. `width` is
-/// n rounded up to a multiple of [`LANES`], because the code computes [`LANES`] fixes at a time.
+/// n rounded up to a multiple of [`ROW_STEP`]. Thus both kernels read the same rows.
 struct Rows {
     /// The rows. Each row has `width + 2 · margin` values.
     data: Vec<f32>,
@@ -360,7 +371,7 @@ struct Rows {
     channels: usize,
     /// Number of fixes in the track (n).
     fixes: usize,
-    /// n rounded up to a multiple of [`LANES`]. A row contains zeros from n to `width`
+    /// n rounded up to a multiple of [`ROW_STEP`]. A row contains zeros from n to `width`
     /// ([`Rows::clear_tails`]).
     width: usize,
     /// Number of zeros on each side of a row. It must be at least the largest shift of a term that
@@ -371,7 +382,7 @@ struct Rows {
 impl Rows {
     /// Makes `channels` rows of `fixes` fixes. All the values are zero.
     fn zeros(channels: usize, fixes: usize, margin: usize) -> Rows {
-        let width = fixes.next_multiple_of(LANES);
+        let width = fixes.next_multiple_of(ROW_STEP);
         Rows {
             data: vec![0.0; channels * (width + 2 * margin)],
             channels,
@@ -460,6 +471,12 @@ impl Layer {
         input: &Rows,
         mut write: impl FnMut(&Tile, usize, [f32x8; OUTS]),
     ) {
+        #[cfg(all(feature = "runtime-avx2", target_arch = "x86_64"))]
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+            // SAFETY: the CPU has AVX2 and FMA, the features that `avx2::for_each_sums` is
+            // compiled for.
+            return unsafe { avx2::for_each_sums(self, input, write) };
+        }
         for tile in &self.tiles {
             let starts = input.starts(tile);
             for t in (0..input.width).step_by(LANES) {
@@ -504,5 +521,51 @@ impl Layer {
             }
         });
         records
+    }
+}
+
+/// [`Layer::for_each_sums`] in AVX2 and FMA, for the x86-64 CPUs that have them.
+#[cfg(all(feature = "runtime-avx2", target_arch = "x86_64"))]
+mod avx2 {
+    use std::arch::x86_64::*;
+
+    use wide::f32x8;
+
+    use super::{LANES, Layer, OUTS, ROW_STEP, Rows, Tile};
+
+    /// Computes the sums of each tile on `input` for [`ROW_STEP`] fixes at a time, in two
+    /// registers for each output. Gives them to `write` as [`Layer::for_each_sums`] does,
+    /// [`LANES`] fixes at a time.
+    #[target_feature(enable = "avx2,fma")]
+    pub fn for_each_sums(
+        layer: &Layer,
+        input: &Rows,
+        mut write: impl FnMut(&Tile, usize, [f32x8; OUTS]),
+    ) {
+        let load = |i: usize| bytemuck::cast::<[f32; LANES], __m256>(input.lanes(i));
+        for tile in &layer.tiles {
+            let starts = input.starts(tile);
+            for t in (0..input.width).step_by(ROW_STEP) {
+                // Two registers of fixes for each output: eight sums keep the two FMA units busy
+                // over the latency of a fused multiply-add.
+                let mut sums: [[__m256; 2]; OUTS] =
+                    tile.bias.map(|b| [_mm256_set1_ps(b); 2]);
+                for (term, start) in tile.terms.iter().zip(&starts) {
+                    let x = [load(start + t), load(start + t + LANES)];
+                    for (sum, weight) in sums.iter_mut().zip(term.weights) {
+                        let weight: __m256 = bytemuck::cast(weight);
+                        sum[0] = _mm256_fmadd_ps(x[0], weight, sum[0]);
+                        sum[1] = _mm256_fmadd_ps(x[1], weight, sum[1]);
+                    }
+                }
+                for half in 0..2 {
+                    write(
+                        tile,
+                        t + half * LANES,
+                        sums.map(|sum| bytemuck::cast(sum[half])),
+                    );
+                }
+            }
+        }
     }
 }
