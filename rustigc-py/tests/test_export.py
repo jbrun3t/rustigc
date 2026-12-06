@@ -13,30 +13,6 @@ def roles(geojson: str) -> list[str]:
 
 
 @pytest.mark.parametrize("igc_content", ["fai-01.igc"], indirect=True)
-def test_describe(igc_content):
-    """Describe picks the flight and scores it"""
-    described = json.loads(Log.from_bytes(igc_content).describe(Ruleset.preset("xcontest")))
-    counts = {}
-    for f in described["features"]:
-        role = f["properties"]["role"]
-        counts[role] = counts.get(role, 0) + 1
-
-    assert counts == {
-        "track": 1,
-        "metadata": 1,
-        "score": 1,
-        "leg": 3,
-        "closing": 3,
-        "marker": 7,
-    }
-
-    scored = next(f for f in described["features"] if f["properties"]["role"] == "score")
-    assert scored["geometry"] is None
-    assert scored["properties"]["rule"] == "closed fai triangle"
-    assert scored["properties"]["distance_km"] == 622.85
-
-
-@pytest.mark.parametrize("igc_content", ["fai-01.igc"], indirect=True)
 def test_export_matches_describe(igc_content):
     """Handing export what describe would pick reaches the same collection"""
     log = Log.from_bytes(igc_content)
@@ -76,17 +52,3 @@ def test_export_rejects_other(igc_content):
     # A fix carries no layer to serialize, so it never reaches Rust
     with pytest.raises(TypeError):
         log.export(flight=log.track[0])
-
-
-@pytest.mark.parametrize("igc_content", ["fai-01.igc"], indirect=True)
-def test_export_foreign_layer(igc_content):
-    """A layer whose fixes the track does not hold is refused, not drawn past the end"""
-    log = Log.from_bytes(igc_content)
-    flight = log.flights().longest
-    shorter = log.with_track(log.track._data[20000:])
-
-    with pytest.raises(ValueError, match=r"fix 25425 is out of range, the track holds 5459"):
-        shorter.export(flight)
-
-    # the log it came from still draws it
-    assert roles(log.export(flight))

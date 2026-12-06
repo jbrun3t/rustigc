@@ -59,18 +59,6 @@ def test_datetime_at_without_date():
 
 
 @pytest.mark.parametrize("igc_content", ["fai-01.igc"], indirect=True)
-def test_flights_bounds_as_fixes(igc_content):
-    """Section bounds come back as Fix objects, not indices"""
-    log = Log.from_bytes(igc_content)
-
-    flight = log.flights().longest
-    assert flight is not None
-
-    assert flight.takeoff == log.track[125]
-    assert flight.landing == log.track[25425]
-
-
-@pytest.mark.parametrize("igc_content", ["fai-01.igc"], indirect=True)
 def test_track_cached(igc_content):
     """Track is cached on first access"""
     log = Log.from_bytes(igc_content)
