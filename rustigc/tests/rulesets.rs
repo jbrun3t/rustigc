@@ -25,3 +25,6 @@ sample_test!(sample_1tp, "1tp.json");
 sample_test!(sample_2tp, "2tp.json");
 sample_test!(sample_line, "line.json");
 sample_test!(sample_out_and_return, "out-and-return.json");
+sample_test!(sample_xcleague_clubs, "xcleague-clubs.json");
+sample_test!(sample_xcleague_national, "xcleague-national.json");
+sample_test!(sample_xcleague_overseas, "xcleague-overseas.json");

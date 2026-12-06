@@ -1,0 +1,104 @@
+{
+  "name": "xcleague-clubs",
+  "rules": [
+    {
+      "shape": { "type": "open_polyline", "points": 5 },
+      "variants": [
+        {
+          "name": "turnpoint flight",
+          "multiplier": 1.0,
+          "constraints": [
+            { "type": "min_distance", "meters": 5000.0 }
+          ]
+        }
+      ]
+    },
+    {
+      "shape": { "type": "circuit", "turnpoints": 2, "min_side": 0, "max_side": 1000 },
+      "variants": [
+        {
+          "name": "out and return",
+          "multiplier": 2.0,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 35000.0 }
+          ]
+        },
+        {
+          "name": "out and return",
+          "multiplier": 1.5,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 15000.0 }
+          ]
+        },
+        {
+          "name": "out and return",
+          "multiplier": 1.2,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 5000.0 }
+          ]
+        }
+      ]
+    },
+    {
+      "shape": { "type": "circuit", "turnpoints": 3, "min_side": 150, "max_side": 450 },
+      "variants": [
+        {
+          "name": "flat triangle",
+          "multiplier": 2.0,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 35000.0 }
+          ]
+        },
+        {
+          "name": "flat triangle",
+          "multiplier": 1.5,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 15000.0 }
+          ]
+        },
+        {
+          "name": "flat triangle",
+          "multiplier": 1.2,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 5000.0 }
+          ]
+        }
+      ]
+    },
+    {
+      "shape": { "type": "circuit", "turnpoints": 3, "min_side": 280, "max_side": 1000 },
+      "variants": [
+        {
+          "name": "fai triangle",
+          "multiplier": 2.3,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 25000.0 }
+          ]
+        },
+        {
+          "name": "fai triangle",
+          "multiplier": 2.0,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 15000.0 }
+          ]
+        },
+        {
+          "name": "fai triangle",
+          "multiplier": 1.5,
+          "closing": { "type": "distance", "distance_m": 800.0, "penalized": true },
+          "constraints": [
+            { "type": "min_distance", "meters": 5000.0 }
+          ]
+        }
+      ]
+    }
+  ]
+}
