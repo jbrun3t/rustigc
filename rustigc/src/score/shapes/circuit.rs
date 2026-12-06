@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Code that all circuits share: the closing search, the circuit DP and the report.
+//! Circuit shape: a closed loop through turnpoints, with an optional minimum side.
 
-use crate::utils::geometry::{Geodesic, PointDistance};
+use std::iter::once;
+
+use crate::utils::geometry::{Fcc, Geodesic, PointDistance};
 use crate::utils::iter::pairs;
 
-use super::{Candidate, Scorer, ShapeCommon, Task, TransitionMatrix};
-
-use super::common::dynamic_search;
-
-use std::fmt::Debug;
+use super::common::{candidate_to_path, dynamic_search, transition_matrices};
+use super::{
+    Candidate, Scorer, ShapeBound, ShapeCommon, ShapeKind, ShapePeek, ShapeSpec, Task,
+    TransitionMatrix,
+};
 
 /// Finds the best circuit through one vertex of each turnpoint box. `pick` is `f64::max` for the
 /// longest circuit, `f64::min` for the shortest.
@@ -40,28 +42,17 @@ where
     }
 }
 
-/// Loop through turnpoints, closed back to the first one.
+/// Loop through `TP` turnpoints: tp1 -> ... -> tpn -> tp1. Its shortest leg is `MINSIDE` per mille
+/// of the total or more: 280 is the 28 % of the FAI triangle, 0 is no constraint.
 ///
-/// A type that implements `Circuit` gets [`ShapeCommon`] from the blanket implementation in this
-/// module.
-pub trait Circuit {
-    /// Number of turnpoints of the loop.
-    const TURNPOINTS: usize;
+/// The shape reports the gap between the entry and the exit of the flight. The rule gives the cost
+/// of that gap.
+#[derive(Debug)]
+pub struct Circuit<const TP: usize, const MINSIDE: u32> {}
 
-    /// Value of [`ShapeKind::CARDINALITY`](super::ShapeKind::CARDINALITY) for a circuit. It asserts
-    /// 2 turnpoints or more.
-    ///
-    /// Each circuit shape must forward it. If not, the assert does not run.
-    const CARDINALITY: usize = {
-        assert!(Self::TURNPOINTS >= 2);
-        Self::TURNPOINTS
-    };
-
-    /// Returns `true` if the geodesic legs of a task meet the constraints of this circuit. The
-    /// default accepts all tasks.
-    fn valid(&self, _legs: &[f64]) -> bool {
-        true
-    }
+impl<const TP: usize, const MINSIDE: u32> Circuit<TP, MINSIDE> {
+    /// `MINSIDE` as a fraction of the total.
+    const RATIO: f64 = MINSIDE as f64 / 1000.0;
 
     /// Returns the closing pair as `(entry, exit, gap)`.
     ///
@@ -77,7 +68,87 @@ pub trait Circuit {
     }
 }
 
-impl<T: Circuit + Debug> ShapeCommon for T {
+impl<const TP: usize, const MINSIDE: u32> ShapeKind for Circuit<TP, MINSIDE> {
+    const CARDINALITY: usize = {
+        assert!(TP >= 2);
+        TP
+    };
+    const CLOSES: bool = true;
+    const SPEC: ShapeSpec = ShapeSpec::Circuit {
+        turnpoints: TP,
+        min_side: MINSIDE,
+    };
+    const NEW: Self = Self {};
+}
+
+impl<const TP: usize, const MINSIDE: u32> ShapeBound for Circuit<TP, MINSIDE> {
+    fn bound(&self, scorer: &Scorer, c: &Candidate) -> f64 {
+        let path = candidate_to_path(scorer, c);
+        let transitions = transition_matrices(pairs(&path, true), true);
+
+        if MINSIDE == 0 {
+            return circuit_dynamic_search(transitions.as_slice(), &f64::max);
+        }
+
+        // shortest leg >= ratio * total, so total <= shortest / ratio. A leg is not longer than the
+        // longest transition between its two boxes. The smallest of these values is therefore an
+        // upper limit for the shortest leg.
+        let short_max = transitions
+            .iter()
+            .map(|tr| tr.rows().flatten().fold(f64::NAN, |r, v| r.max(*v)))
+            .fold(f64::NAN, |r, v| r.min(v));
+        let shape_min = circuit_dynamic_search(transitions.as_slice(), &f64::min);
+
+        // No circuit in these boxes is short enough to meet the ratio. The test must not refuse a
+        // circuit that the geodesic accepts, so it is the opposite of the test in `peek`: the
+        // shortest leg is stretched and the total is shrunk. `balanced_max` keeps its stretched
+        // value. It is not converted back to the FCC scale.
+        let balanced_max = scorer.stretch(short_max) / Self::RATIO;
+        if balanced_max < scorer.shrink(shape_min) {
+            return 0f64;
+        }
+
+        let shape_max = circuit_dynamic_search(transitions.as_slice(), &f64::max);
+        debug_assert!(shape_min <= shape_max);
+        balanced_max.min(shape_max)
+    }
+}
+
+impl<const TP: usize, const MINSIDE: u32> ShapePeek for Circuit<TP, MINSIDE> {
+    fn peek(&self, scorer: &Scorer, c: &Candidate) -> f64 {
+        if c.first_last_overlap() {
+            return 0.;
+        }
+
+        let track = &scorer.track;
+
+        // The path goes from the last fix of TP1, through the first fix of each next range, and
+        // back to TP1. The ranges start in order, so a clamp to the origin keeps the path
+        // chronological. A turnpoint whose range starts before the origin goes on the origin.
+        let origin = c.ranges[0][1];
+        let fixes = c.ranges[1..].iter().map(|r| r[0].max(origin));
+
+        let mut from = origin;
+        let mut total = 0.;
+        let mut short = f64::INFINITY;
+        for to in fixes.chain(once(origin)) {
+            let leg = Fcc::distance(&track[from], &track[to]);
+            total += leg;
+            short = short.min(leg);
+            from = to;
+        }
+
+        // The ratio must also be true on the geodesic, so the total is stretched and the shortest
+        // leg is shrunk.
+        if MINSIDE > 0 && scorer.stretch(total) * Self::RATIO > scorer.shrink(short) {
+            return 0.;
+        }
+
+        total
+    }
+}
+
+impl<const TP: usize, const MINSIDE: u32> ShapeCommon for Circuit<TP, MINSIDE> {
     fn gap(&self, scorer: &Scorer, c: &Candidate) -> f64 {
         let (_, _, gap) = self.closing(scorer, c);
         gap
@@ -100,14 +171,15 @@ impl<T: Circuit + Debug> ShapeCommon for T {
             .map(|(a, b)| Geodesic::distance(&track[*a], &track[*b]))
             .collect();
 
-        if !self.valid(&legs) {
+        let distance: f64 = legs.iter().sum();
+        if MINSIDE > 0 && !legs.iter().all(|leg| *leg >= Self::RATIO * distance) {
             return None;
         }
 
         let (entry, exit) = self.endpoints(scorer, c);
 
         Some(Task {
-            distance: legs.iter().sum(),
+            distance,
             gap: Geodesic::distance(&track[entry], &track[exit]),
             entry,
             turnpoints,

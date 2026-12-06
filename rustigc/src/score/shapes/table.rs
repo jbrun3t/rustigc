@@ -5,8 +5,7 @@
 //! A ruleset gets a shape only from this table, so it can name only the monomorphisations in the
 //! `shapes!` list.
 
-use super::balanced::BalancedCircuit;
-use super::closed::ClosedCircuit;
+use super::circuit::Circuit;
 use super::polyline::OpenPolyline;
 use super::{Shape, ShapeKind, ShapeSpec};
 
@@ -48,9 +47,9 @@ shapes! {
     OpenPolyline<3>,
     OpenPolyline<4>,
     OpenPolyline<5>,
-    ClosedCircuit<2>,
-    ClosedCircuit<3>,
-    BalancedCircuit<3, 280>,
+    Circuit<2, 0>,
+    Circuit<3, 0>,
+    Circuit<3, 280>,
 }
 
 /// Returns the geometry with the name `spec`, or `None` if this build does not have it.

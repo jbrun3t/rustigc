@@ -22,7 +22,7 @@ The file has three levels:
 {
   "name": "cfd",
   "rules": [
-    { "shape": { "type": "closed_circuit", "turnpoints": 3 },
+    { "shape": { "type": "circuit", "turnpoints": 3, "min_side": 0 },
       "variants": [
         { "name": "triangle plat", "multiplier": 1.2,
           "closing": { "type": "distance", "distance_m": 3000.0, "penalized": false },
@@ -77,8 +77,7 @@ The threshold in the report is the closing limit of the variant that scored, not
 | `type` | Fields | Note |
 |---|---|---|
 | `open_polyline` | `points` | **the ends are included**: a rule with 3 turnpoints is `"points": 5` |
-| `closed_circuit` | `turnpoints` | 2 turnpoints is an out-and-return |
-| `balanced_circuit` | `turnpoints`, `min_side` | shortest leg ≥ `min_side` per mille of the total: `280` is the FAI 28 % rule |
+| `circuit` | `turnpoints`, `min_side` | 2 turnpoints is an out-and-return; shortest leg ≥ `min_side` per mille of the total: `280` is the FAI 28 % rule, `0` is no minimum |
 
 Only the combinations that are built into the library are available. The loader refuses all others as
 an unknown shape. Each combination is compiled separately, so that the compiler can optimize the

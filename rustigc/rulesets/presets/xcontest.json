@@ -8,7 +8,7 @@
       ]
     },
     {
-      "shape": { "type": "closed_circuit", "turnpoints": 3 },
+      "shape": { "type": "circuit", "turnpoints": 3, "min_side": 0 },
       "variants": [
         {
           "name": "closed free triangle",
@@ -23,7 +23,7 @@
       ]
     },
     {
-      "shape": { "type": "balanced_circuit", "turnpoints": 3, "min_side": 280 },
+      "shape": { "type": "circuit", "turnpoints": 3, "min_side": 280 },
       "variants": [
         {
           "name": "closed fai triangle",

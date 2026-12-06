@@ -64,7 +64,7 @@ impl Ruleset {
     ///         "shape": { "type": "open_polyline", "points": 3 },
     ///         "variants": [{ "name": "free distance", "multiplier": 1.0 }]
     ///     }, {
-    ///         "shape": { "type": "closed_circuit", "turnpoints": 3 },
+    ///         "shape": { "type": "circuit", "turnpoints": 3, "min_side": 0 },
     ///         "variants": [{
     ///             "name": "triangle",
     ///             "multiplier": 1.2,
@@ -185,7 +185,7 @@ mod tests {
         let text = r#"{
             "name": "custom",
             "rules": [{
-                "shape": { "type": "closed_circuit", "turnpoints": 3 },
+                "shape": { "type": "circuit", "turnpoints": 3, "min_side": 0 },
                 "variants": [
                     {
                         "name": "charged",

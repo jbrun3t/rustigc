@@ -3,16 +3,14 @@
 //! Geometries that score a flight. A rule names one geometry and scores the distance and the gap
 //! that the geometry measures.
 //!
-//! [`Shape`] is the trait that the search uses. It is the sum of three traits, so that all circuits
-//! share one [`ShapeCommon`] and each has its own [`ShapeBound`] and [`ShapePeek`].
+//! [`Shape`] is the trait that the search uses. It is the sum of three traits: [`ShapeBound`],
+//! [`ShapePeek`] and [`ShapeCommon`].
 //!
 //! A ruleset can use a geometry only if its type is in the `shapes!` list of [`table`].
 
-mod circuit;
 mod common;
 
-pub mod balanced;
-pub mod closed;
+pub mod circuit;
 pub mod margin;
 pub mod polyline;
 pub mod table;
@@ -95,14 +93,13 @@ impl<T: ShapeCommon + ShapePeek + ShapeBound + Sync> Shape for T {}
 pub enum ShapeSpec {
     /// Open polyline. `points` includes the two ends.
     OpenPolyline { points: usize },
-    /// Closed circuit through `turnpoints` turnpoints.
-    ClosedCircuit { turnpoints: usize },
-    /// Closed circuit with a minimum leg ratio. `min_side` is the share of the shortest leg in the
-    /// total, in per mille: 280 is the 28 % of the FAI triangle.
-    BalancedCircuit { turnpoints: usize, min_side: u32 },
+    /// Closed circuit through `turnpoints` turnpoints. `min_side` is the minimum share of the
+    /// shortest leg in the total, in per mille: 280 is the 28 % of the FAI triangle, 0 is no
+    /// constraint.
+    Circuit { turnpoints: usize, min_side: u32 },
 }
 
-/// Concrete geometry, for example `ClosedCircuit<3>`. [`table::SHAPES`] lists them.
+/// Concrete geometry, for example `Circuit<3, 280>`. [`table::SHAPES`] lists them.
 ///
 /// `CARDINALITY` asserts the minimum size of the geometry. `cargo build` reports a failed assert,
 /// `cargo check` does not.
