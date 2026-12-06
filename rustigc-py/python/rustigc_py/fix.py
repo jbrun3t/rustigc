@@ -6,16 +6,16 @@ import numpy
 
 
 class Fix:
-    """One position fix, a view of one element of a track's array."""
+    """One position fix: a view of one element of the array of a track."""
 
     def __init__(self, data, index: int | None = None):
-        """Wrap one element of a `FIX_DTYPE` array, `index` its position in the track."""
+        """Wrap one element of a `FIX_DTYPE` array. `index` is its position in the track."""
         self._data = data
         self._index = index
 
     @property
     def index(self) -> int | None:
-        """Position in the track it was read from, None when built without one."""
+        """Position in the track that this fix comes from, or None if it has none."""
         return self._index
 
     @property
@@ -40,11 +40,11 @@ class Fix:
 
     @property
     def timestamp(self) -> int:
-        """Milliseconds from the instant `Log.datetime` reports."""
+        """Milliseconds from the instant that `Log.datetime` gives."""
         return int(self._data["timestamp"])
 
     def __eq__(self, other) -> bool:
-        """Equal when the fix data is; the index is ignored."""
+        """Return True if the fix data is equal. The index is ignored."""
         if not isinstance(other, Fix):
             return False
         return bool(numpy.array_equal(self._data, other._data))

@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! WASM bindings for rustigc.
+//! WebAssembly bindings for rustigc.
 //!
-//! Values cross as plain data with the core's `snake_case` field names, and the method names
-//! follow them. No map crosses: `serde_wasm_bindgen` makes one a `Map`, which `JSON.stringify`
-//! prints as `{}`, so headers are read one key at a time with `header`.
+//! Values are exchanged as plain data, with the `snake_case` field names of the core library. The
+//! method names have the same style.
+//!
+//! No map is exchanged. `serde_wasm_bindgen` converts a map to a `Map`, which `JSON.stringify`
+//! prints as `{}`. Read the headers one key at a time with `header`.
 
 use rustigc::{Flight, TrackLine};
 use wasm_bindgen::prelude::*;
 
-/// Types for the generated `.d.ts`. They mirror the core's serde derives field for field.
+/// Types for the generated `.d.ts`. Each field is the same as in the serde derives of the core
+/// library.
 #[wasm_bindgen]
 extern "C" {
-    /// A `Flight` argument; an extern type keeps it optional in the `.d.ts`.
+    /// `Flight` argument. An extern type keeps it optional in the `.d.ts`.
     #[wasm_bindgen(typescript_type = "Flight")]
     pub type FlightArg;
 
-    /// A `Score` argument, likewise.
+    /// `Score` argument, for the same reason.
     #[wasm_bindgen(typescript_type = "Score")]
     pub type ScoreArg;
 }
@@ -25,11 +28,11 @@ extern "C" {
 const TYPES: &'static str = r#"
 /** One position fix. */
 export interface Fix {
-    /** Milliseconds from the instant `Log.datetime` reports. */
+    /** Milliseconds from the instant that `Log.datetime` gives. */
     timestamp: number;
-    /** Latitude in decimal degrees, north positive. */
+    /** Latitude in decimal degrees, positive to the north. */
     lat: number;
-    /** Longitude in decimal degrees, east positive. */
+    /** Longitude in decimal degrees, positive to the east. */
     lon: number;
     /** Pressure altitude in meters. */
     baro_alt: number;
@@ -37,67 +40,72 @@ export interface Fix {
     gnss_alt: number;
 }
 
-/** One flight section, as fix indices into the track it was detected in. */
+/** One flight section, as fix indices into the track where it was detected. */
 export interface Flight {
-    /** First fix of the flight. */
+    /** Takeoff: index of the first fix in flight. */
     start: number;
-    /** Last fix of the flight. */
+    /**
+     * Landing: index of the first fix on the ground after the flight. If the track ends in
+     * flight, it is the index of the last fix.
+     */
     stop: number;
 }
 
-/** One header value and who entered it. */
+/** One header value and its source. */
 export interface Header {
-    /** The value as written, trimmed of its key. */
+    /** Value as written, without its key. */
     text: string;
+    /** Source of the header. */
     origin: "flightrecorder" | "observer" | "pilot" | "unknown";
 }
 
 /**
- * The winning rule's result. Every fix is an index into the track that was scored.
+ * Result of the best rule. Each fix is an index into the track that was scored.
  */
 export interface Score {
-    /** Name of the scoring ruleset, `"xcontest"`. */
+    /** Name of the ruleset, for example `"xcontest"`. */
     ruleset: string;
-    /** Name of the winning variant, `"closed fai triangle"`. */
+    /** Name of the variant that scored, for example `"closed fai triangle"`. */
     description: string;
-    /** Scored distance in meters, net of the penalty, to the nearest millimeter. */
+    /** Scored distance in meters, after the penalty, rounded to the millimeter. */
     distance_m: number;
-    /** Closing leg of a circuit, in meters; 0 for an open task. */
+    /** Length of the closing leg of a circuit, in meters. 0 for an open task. */
     gap_m: number;
-    /** Largest gap the winning variant closes, in meters; 0 for an open task. */
+    /** Largest gap that the variant accepts, in meters. 0 for an open task. */
     threshold_m: number;
-    /** Scored distance in kilometers. */
+    /** Scored distance in kilometers, after the penalty. */
     distance_km: number;
-    /** Final score, in the ruleset's points. */
+    /** Score, in the points of the ruleset. */
     score: number;
-    /** What the rule charged for that gap, in kilometers off the distance. */
+    /** Distance that the rule subtracts for the gap, in kilometers. */
     penalty: number;
-    /** Multiplier the rule scored at. */
+    /** Multiplier of the variant. */
     multiplier: number;
-    /** Start of the scored window. */
+    /** First fix of the scored window. */
     takeoff: number;
-    /** First fix of the task. */
+    /** Fix where the task starts. */
     entry: number;
-    /** Turnpoints of the task, in order. */
+    /** Turnpoints of the task, in flight order. */
     turnpoints: number[];
-    /** Last fix of the task. */
+    /** Fix where the task ends. */
     exit: number;
-    /** End of the scored window. */
+    /** Last fix of the scored window. */
     landing: number;
-    /** Whether the task closes on itself. */
+    /** `true` if the task is a circuit. */
     circuit: boolean;
 }
 "#;
 
-/// A parsed IGC log.
+/// Parsed IGC log.
 #[wasm_bindgen]
 pub struct Log {
+    /// Log of the core library.
     inner: rustigc::Log,
 }
 
 #[wasm_bindgen]
 impl Log {
-    /// Parse IGC file content. Throws when the bytes are not usable IGC.
+    /// Parses the content of an IGC file. Throws if the bytes are not usable IGC.
     #[wasm_bindgen(constructor)]
     pub fn new(content: &[u8]) -> Result<Log, JsError> {
         let inner = rustigc::Log::new(content)
@@ -112,35 +120,35 @@ impl Log {
         self.inner.track.len()
     }
 
-    /// Every 3-letter code this log carries a header for.
+    /// 3-letter codes of the headers of this log.
     #[wasm_bindgen(getter)]
     pub fn header_keys(&self) -> Vec<String> {
         self.inner.headers.keys().cloned().collect()
     }
 
-    /// One header, or `undefined` when the log has no such key.
+    /// Returns one header, or `undefined` if the log has no such key.
     ///
     /// `key` is a 3-letter code: `"PLT"` for the pilot, `"GTY"` for the glider, `"DTE"` for the
-    /// date, ... `header_keys` lists the ones this log carries.
+    /// date, ... `header_keys` gives the codes of this log.
     #[wasm_bindgen(unchecked_return_type = "Header | undefined")]
     pub fn header(&self, key: &str) -> Result<JsValue, JsError> {
         Ok(serde_wasm_bindgen::to_value(&self.inner.headers.get(key))?)
     }
 
-    /// The whole track, one object per fix.
+    /// Full track, one object per fix.
     #[wasm_bindgen(getter, unchecked_return_type = "Fix[]")]
     pub fn track(&self) -> Result<JsValue, JsError> {
         Ok(serde_wasm_bindgen::to_value(&self.inner.track)?)
     }
 
-    /// The same track as raw `#[repr(C)] Fix` bytes, 32 per fix, little-endian.
+    /// Same track as raw `#[repr(C)] Fix` bytes: 32 bytes per fix, little-endian.
     ///
-    /// About 10x faster than `track` once decoded. `rustigc-wasm-utils` ships a decoder; the
-    /// README has the layout.
+    /// It is about 10x faster than `track`, with the decoding included. `rustigc-wasm-utils` has a
+    /// decoder, and the README gives the layout.
     #[wasm_bindgen(getter)]
     pub fn track_bytes(&self) -> Vec<u8> {
         let track = &self.inner.track;
-        // SAFETY: `Fix` is `repr(C)`, and `to_vec` copies the slice while the borrow holds.
+        // SAFETY: `Fix` is `repr(C)`, and `to_vec` copies the slice during the borrow.
         unsafe {
             std::slice::from_raw_parts(
                 track.as_ptr() as *const u8,
@@ -150,41 +158,42 @@ impl Log {
         .to_vec()
     }
 
-    /// Instant this log's fix timestamps count from, as an ISO 8601 string, or `undefined`
-    /// without a usable `HFDTE` header.
+    /// Returns the instant from which the fix timestamps of this log count, as an ISO 8601 string.
+    /// Returns `undefined` if there is no usable `HFDTE` header.
     pub fn datetime(&self) -> Option<String> {
         self.inner.datetime()
     }
 
-    /// Offset from UTC to local time in hours, as the recorder declared it in `TZN`, or
-    /// `undefined` when the header is absent or states no plausible offset.
+    /// Returns the offset from UTC to local time in hours, as the recorder declares it in `TZN`.
+    /// Returns `undefined` if the header is missing or its value is not a plausible offset.
     pub fn tzn(&self) -> Option<f64> {
         self.inner.tzn()
     }
 
-    /// One fix. Throws when `index` is past the end of the track.
+    /// Returns one fix. Throws if `index` is not in the track.
     #[wasm_bindgen(unchecked_return_type = "Fix")]
     pub fn fix(&self, index: usize) -> Result<JsValue, JsError> {
         Ok(serde_wasm_bindgen::to_value(self.get(index)?)?)
     }
 
-    /// Flight sections detected in the track, empty when none is found.
+    /// Returns the flight sections detected in the track. The array is empty if no flight is found.
     #[wasm_bindgen(unchecked_return_type = "Flight[]")]
     pub fn flights(&self) -> Result<JsValue, JsError> {
         Ok(serde_wasm_bindgen::to_value(&self.inner.flights())?)
     }
 
-    /// The longest detected flight by fix span, or `undefined` when there is none.
+    /// Returns the detected flight with the most fixes, or `undefined` if there is none.
     #[wasm_bindgen(unchecked_return_type = "Flight | undefined")]
     pub fn longest_flight(&self) -> Result<JsValue, JsError> {
         let flights = self.inner.flights();
         Ok(serde_wasm_bindgen::to_value(&Flight::longest(&flights))?)
     }
 
-    /// Score `window` against every rule of `ruleset` and report the best.
+    /// Scores `window` against each rule of `ruleset` and returns the best result.
     ///
-    /// `window` defaults to the longest detected flight. `undefined` when no rule scores; throws
-    /// when the window is not one this track holds, or when no flight is detected to default to.
+    /// `window` defaults to the longest detected flight. Returns `undefined` if no rule scores.
+    /// Throws if the window is not in this track, or if no window is given and no flight is
+    /// detected.
     #[wasm_bindgen(unchecked_return_type = "Score | undefined")]
     pub fn score(
         &self,
@@ -207,12 +216,12 @@ impl Log {
         Ok(serde_wasm_bindgen::to_value(&scored)?)
     }
 
-    /// GeoJSON of the log, drawing `window` and `scored` when given and the track line unless
-    /// `track` is `false`. Every feature has a `role`: `track`, `marker`, `leg`, `closing`,
-    /// `score` or `metadata`.
+    /// Returns the GeoJSON of the log. It draws `window` and `scored` if they are given, and the
+    /// track line unless `track` is `false`. Each feature has a `role`: `track`, `marker`, `leg`,
+    /// `closing`, `score` or `metadata`.
     ///
-    /// Throws when a layer is not the shape it should be, or holds a fix index past the end of
-    /// the track.
+    /// Throws if a layer does not have the expected fields, or uses a fix index that is not in the
+    /// track.
     pub fn export(
         &self,
         window: Option<FlightArg>,
@@ -238,8 +247,8 @@ impl Log {
         Ok(serde_json::to_string(&collection)?)
     }
 
-    /// GeoJSON of the track, its longest detected flight and that flight's score under
-    /// `ruleset`. Use `export` when the flight and score are already at hand.
+    /// Returns the GeoJSON of the track, its longest detected flight, and the score of that flight
+    /// with `ruleset`. Use `export` if you already have the flight and the score.
     pub fn describe(&self, ruleset: &Ruleset) -> Result<String, JsError> {
         Ok(serde_json::to_string(
             &self.inner.describe(&ruleset.inner)?,
@@ -248,7 +257,7 @@ impl Log {
 }
 
 impl Log {
-    /// Fix `index`, or an error past the end of the track.
+    /// Returns the fix `index`, or an error if it is not in the track.
     fn get(&self, index: usize) -> Result<&rustigc::Fix, JsError> {
         self.inner.track.get(index).ok_or_else(|| {
             JsError::new(&format!(
@@ -259,17 +268,19 @@ impl Log {
     }
 }
 
-/// A scoring window over a table of coordinates, needing no `Log`.
+/// Scoring window on a table of coordinates. It needs no `Log`.
 #[wasm_bindgen]
 pub struct Scorer {
+    /// Scorer of the core library.
     inner: rustigc::Scorer,
 }
 
 #[wasm_bindgen]
 impl Scorer {
-    /// Prepare `coords`, interleaved latitude and longitude in decimal degrees, in flight order.
+    /// Prepares `coords`: latitude and longitude values in alternation, in decimal degrees and in
+    /// flight order.
     ///
-    /// Throws unless it holds at least two whole pairs of coordinates that are all in range.
+    /// Throws if `coords` does not hold two full pairs or more, or if a coordinate is out of range.
     #[wasm_bindgen(constructor)]
     pub fn new(coords: Box<[f64]>) -> Result<Scorer, JsError> {
         if !coords.len().is_multiple_of(2) {
@@ -281,7 +292,7 @@ impl Scorer {
 
         let points = coords.len() / 2;
         // SAFETY: a `Box<[f64]>` of even length and a `Box<[[f64; 2]]>` of half that length have
-        // the same size and alignment, so the allocation is dropped with the layout it has.
+        // the same size and alignment. The allocation is therefore dropped with its own layout.
         let table = unsafe {
             let ptr = Box::into_raw(coords) as *mut [f64; 2];
             Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, points))
@@ -292,9 +303,9 @@ impl Scorer {
         Ok(Scorer { inner })
     }
 
-    /// Score the table against every rule of `ruleset` and report the best.
+    /// Scores the table against each rule of `ruleset` and returns the best result.
     ///
-    /// Every fix of the result is an index into the table. `undefined` when no rule scores.
+    /// Each fix of the result is an index into the table. Returns `undefined` if no rule scores.
     #[wasm_bindgen(unchecked_return_type = "Score | undefined")]
     pub fn solve(&self, ruleset: &Ruleset) -> Result<JsValue, JsError> {
         Ok(serde_wasm_bindgen::to_value(
@@ -303,37 +314,39 @@ impl Scorer {
     }
 }
 
-/// A set of rules to score against: a preset, or a caller's own in the presets' JSON format.
+/// Set of rules to score against: a preset, or one from the caller in the JSON format of the
+/// presets.
 #[wasm_bindgen]
 pub struct Ruleset {
+    /// Ruleset of the core library.
     inner: rustigc::Ruleset,
 }
 
 #[wasm_bindgen]
 impl Ruleset {
-    /// The preset `id`, one of `preset_names()`; throws when there is none.
+    /// Returns the preset `id`, one of `preset_names()`. Throws if there is no such preset.
     pub fn preset(id: &str) -> Result<Ruleset, JsError> {
         Ok(Ruleset {
             inner: rustigc::Ruleset::preset(id)?,
         })
     }
 
-    /// A ruleset from JSON content in the presets' format; throws, with the line and column,
-    /// when it is not one.
+    /// Returns a ruleset from text in the JSON format of the presets. Throws, with the line and the
+    /// column, if the text is not a valid ruleset.
     pub fn from_json(text: &str) -> Result<Ruleset, JsError> {
         Ok(Ruleset {
             inner: rustigc::Ruleset::from_json(text)?,
         })
     }
 
-    /// The name reported in every result this ruleset scores.
+    /// Name that each result of this ruleset reports.
     #[wasm_bindgen(getter)]
     pub fn name(&self) -> String {
         self.inner.name().to_string()
     }
 }
 
-/// Every preset id `Ruleset.preset` accepts.
+/// Returns the preset ids that `Ruleset.preset` accepts.
 #[wasm_bindgen]
 pub fn preset_names() -> Vec<String> {
     rustigc::preset_names().map(String::from).collect()

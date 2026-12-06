@@ -1,19 +1,31 @@
 # rustigc-tools
 
-Command-line toolbox for IGC files
+[![crates.io](https://img.shields.io/crates/v/rustigc-tools.svg)](https://crates.io/crates/rustigc-tools)
+[![license](https://img.shields.io/crates/l/rustigc-tools.svg)](#license)
 
-## Installation
+Command-line tools for IGC flight recorder files, built on
+[rustigc](https://crates.io/crates/rustigc).
 
-```bash
-cargo install --path .
+| Tool | Purpose |
+|---|---|
+| `rustigc-xc-score` | Finds the best cross-country task of a flight and gives its score. |
+| `rustigc-parse` | Prints a parsed IGC file as JSON. |
+
+The two tools read the IGC file on stdin and write to stdout.
+
+## Install
+
+```sh
+cargo install rustigc-tools
 ```
 
-## `rustigc-xc-score`: scoring CLI
+## `rustigc-xc-score`
 
-Reads IGC content on stdin and writes the result to stdout.
+It detects the flight, searches all the rules of the ruleset, and reports the best task. Times are
+local: the timezone comes from the position of the track.
 
-```bash
-> rustigc-xc-score < fai-01.igc
+```console
+$ rustigc-xc-score < fai-01.igc
 Flight on 2022-06-21 -03
 Takeoff: 06:11:37 - [51.1883,-41.0285] - @125
  Entry : 06:11:37 - [51.1883,-41.0285] - @125
@@ -25,10 +37,10 @@ Landing: 13:13:50 - [51.1889,-41.0283] - @25425
 closed fai triangle 996.56 points, 622.85 km (×1.6) [ closing distance: 67 / 31146 m ]
 ```
 
-Or as JSON, for a chosen ruleset:
+The same result as JSON, for a program:
 
-```bash
-> rustigc-xc-score --ruleset xcontest --format json < fai-01.igc
+```console
+$ rustigc-xc-score --ruleset xcontest --format json < fai-01.igc
 {
   "ruleset": "xcontest",
   "description": "closed fai triangle",
@@ -52,46 +64,45 @@ Or as JSON, for a chosen ruleset:
 }
 ```
 
+Or as GeoJSON, to draw the track, the flight and the task on a map:
+
+```sh
+rustigc-xc-score --format geojson < flight.igc > flight.geojson
+```
+
 ### Options
 
-- `--ruleset <name>` — ruleset to score against, `xcontest` by default. `--help` lists them.
-- `--ruleset-file <path>` — ruleset read from a JSON file in the presets' format, instead of
-  `--ruleset`.
-- `--format <human|json|geojson>` — output format, `human` by default. `geojson` draws the track,
-  the flight and the task.
-- `--window <start,stop>` — score this fix range instead of the detected flight; takeoff and
-  landing are then its ends.
+| Option | Effect |
+|---|---|
+| `--ruleset <name>` | Ruleset to score against. The default is `xcontest`. `--help` gives the list. |
+| `--ruleset-file <path>` | Ruleset from a JSON file in the format of the presets. It replaces `--ruleset`. |
+| `--format <human\|json\|geojson>` | Output format. The default is `human`. |
+| `--window <start,stop>` | Scores this range of fix indices, not the detected flight. Takeoff and landing are then the two ends of the range. |
 
-## `rustigc-parse`: parser test tool
+[Adding a ruleset](https://github.com/jbrun3t/rustigc/blob/main/documentation/add-a-ruleset.md)
+describes the JSON format.
 
-### Usage
+## `rustigc-parse`
 
-Reads IGC content on stdin and writes the parsed log as JSON to stdout. Meant for testing and
-profiling the parser.
+It prints the parsed log as JSON. Its purpose is to test and to profile the parser.
 
-```bash
-# Parse a file
-rustigc-parse < flight.igc
-
-# Or with pipe
-cat flight.igc | rustigc-parse
-
-# Save to file
+```sh
 rustigc-parse < flight.igc > flight.json
 
-# Quiet (profiling) mode (no output)
+# Parse only, with no output, for a profiler
 rustigc-parse --quiet < flight.igc
 ```
 
-### Output format
+The output is one JSON object:
 
-A JSON object with:
-- `recorder`: the flight recorder that wrote the file
-- `headers`: flight metadata, keyed by 3-letter code
-- `track`: the position fixes
-- `task`: the declared task, `null` when the file declares none
+| Key | Content |
+|---|---|
+| `recorder` | the flight recorder that wrote the file |
+| `headers` | flight metadata, by 3-letter code |
+| `track` | the position fixes |
+| `task` | the declared task, or `null` if the file declares none |
 
-Example output, abridged:
+An abridged example:
 
 ```json
 {

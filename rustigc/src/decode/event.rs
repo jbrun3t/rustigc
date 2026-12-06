@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Parsers for the records carrying text, with or without a time. Only the time is decoded; the
+//! Parsers for the records that hold text, with or without a time. Only the time is decoded. The
 //! rest of the line is kept as written.
 //!
-//! - `D`: GPS datum and differential GPS station, free text after `D`.
-//! - `L`: comment, free text after `L`, usually led by a 3-letter source code.
+//! - `D`: GPS datum and differential GPS station. Free text after `D`.
+//! - `L`: comment. Free text after `L`, usually with a 3-letter source code first.
 //! - `G`: security signature data.
-//! - `E`: pilot event, `EHHMMSS` then a 3-letter code and optional text, e.g. `E154320PEV`.
-//! - `F`: satellites in use, `FHHMMSS` then 2-digit satellite ids, e.g. `F123456010305`.
-//! - `K`: sensor data, `KHHMMSS` then the fields the J-record lays out.
+//! - `E`: pilot event. `EHHMMSS`, then a 3-letter code and optional text, for example `E154320PEV`.
+//! - `F`: satellites in use. `FHHMMSS`, then 2-digit satellite ids, for example `F123456010305`.
+//! - `K`: sensor data. `KHHMMSS`, then the fields that the J-record defines.
 
 use std::fmt;
 
@@ -22,10 +22,10 @@ use super::utils::{ts_to_igc, ts_to_ms};
 
 use serde::{Deserialize, Serialize};
 
+/// Record that holds only text: a comment, a signature, a GPS datum.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-/// A record that carries nothing but text: a comment, a signature, a GPS datum.
 pub struct TextEvent<'a> {
-    /// The line past its record letter, as written.
+    /// Line after its record letter, as written.
     pub text: &'a [u8],
 }
 
@@ -35,12 +35,13 @@ impl fmt::Display for TextEvent<'_> {
     }
 }
 
+/// Record that holds text and a time: an event, a satellite list, sensor data.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-/// A record that carries text and a time: an event, a satellite list, sensor data.
 pub struct TimedEvent<'a> {
-    /// Milliseconds from UTC midnight of the flight's first day, carried past 86,400,000.
+    /// Milliseconds from UTC midnight of the first day of the flight. The value continues above 86
+    /// 400 000 on the next day.
     pub timestamp: u32,
-    /// The line past the timestamp, as written.
+    /// Line after the timestamp, as written.
     pub text: &'a [u8],
 }
 
@@ -55,7 +56,7 @@ impl fmt::Display for TimedEvent<'_> {
     }
 }
 
-/// The rest of the line as a [`TextEvent`].
+/// Returns a parser that takes the rest of the line as a [`TextEvent`].
 fn text_event<'a>() -> impl Fn(&mut &'a [u8]) -> PResult<TextEvent<'a>> {
     move |input: &mut &[u8]| {
         till_robust_ending
@@ -64,7 +65,7 @@ fn text_event<'a>() -> impl Fn(&mut &'a [u8]) -> PResult<TextEvent<'a>> {
     }
 }
 
-/// `HHMMSS` then the rest of the line, as a [`TimedEvent`].
+/// Returns a parser that takes `HHMMSS` and the rest of the line as a [`TimedEvent`].
 fn timed_event<'a>() -> impl Fn(&mut &'a [u8]) -> PResult<TimedEvent<'a>> {
     move |input: &mut &[u8]| {
         (ts_to_ms, till_robust_ending)

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Local wall-clock time for a track.
+//! Local time for a track.
 //!
-//! `utz` names the zone of the first fix from boundary polygons, and `jiff` gives that zone's
-//! offsets from the tzdb. The log's `TZN` offset is the fallback, then UTC.
+//! `utz` finds the zone of the first fix from boundary polygons, and `jiff` gives the offsets of
+//! that zone from the tzdb. The `TZN` offset of the log is the fallback, then UTC.
 
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp};
@@ -11,15 +11,31 @@ use log::warn;
 
 use rustigc::{Fix, Log};
 
-/// Zoned instant, as [`LocalTime::at`] returns. Re-exported so a caller needs no direct
-/// dependency on [`jiff`].
+/// Zoned instant, as [`LocalTime::at`] returns it. It is exported again so that a caller does not
+/// need a direct dependency on [`jiff`].
 pub use jiff::Zoned;
 
-/// The instant a track's timestamps count from, in the zone the track starts in.
+/// Instant from which the timestamps of a track count, in the zone where the track starts.
+///
+/// ```
+/// use rustigc::Log;
+/// use rustigc_tools::timezone::LocalTime;
+///
+/// // A flight near Barcelonnette, France, in July.
+/// let log = Log::new(b"AFLA1BX\nHFDTE150724\nB1101354449144N00643725EA0058700558\n")?;
+/// let local = LocalTime::new(&log).expect("the log has a date");
+///
+/// let time = local.at(log.track[0].timestamp);
+/// assert_eq!(time.strftime("%H:%M:%S").to_string(), "13:01:35");
+/// # Ok::<(), rustigc::DecodeError>(())
+/// ```
 pub struct LocalTime(Zoned);
 
 impl LocalTime {
-    /// `None` when the log has no usable date.
+    /// Creates the local time of `log`. Returns `None` if the log has no usable date.
+    ///
+    /// The zone comes from the position of the first fix. If no zone is found, the `TZN` offset of
+    /// the log is used, then UTC. A warning is logged for each fallback.
     pub fn new(log: &Log) -> Option<Self> {
         let origin: Timestamp = log
             .datetime()?
@@ -30,23 +46,26 @@ impl LocalTime {
         Some(LocalTime(origin.to_zoned(zone(log))))
     }
 
-    /// Wall clock at `timestamp`, a [`Fix::timestamp`](rustigc::Fix::timestamp) in milliseconds.
+    /// Returns the local time at `timestamp`, a [`Fix::timestamp`](rustigc::Fix::timestamp) in
+    /// milliseconds.
     pub fn at(&self, timestamp: u32) -> Zoned {
         &self.0 + SignedDuration::from_millis(i64::from(timestamp))
     }
 
-    /// The instant timestamps count from.
+    /// Returns the instant from which the timestamps count.
     pub fn origin(&self) -> &Zoned {
         &self.0
     }
 }
 
-/// Zone the track starts in, falling back to the offset the log declares and then to UTC.
+/// Returns the zone where the track starts. The fallbacks are the offset that the log declares,
+/// then UTC.
 fn zone(log: &Log) -> TimeZone {
     if let Some(name) = log.track.first().and_then(lookup) {
         match TimeZone::get(&name) {
             Ok(tz) => return tz,
-            // Boundary data and tzdb release separately; a name may be missing from the tzdb.
+            // The boundary data and the tzdb have separate releases, so a name can be missing from
+            // the tzdb.
             Err(_) => warn!("Timezone {name} is not in the tzdb"),
         }
     }
@@ -62,7 +81,7 @@ fn zone(log: &Log) -> TimeZone {
     TimeZone::UTC
 }
 
-/// IANA name of the zone holding `first`.
+/// Returns the IANA name of the zone that contains `first`.
 fn lookup(first: &Fix) -> Option<String> {
     let finder = utz::Finder::new()
         .inspect_err(|e| warn!("No timezone finder: {e}"))

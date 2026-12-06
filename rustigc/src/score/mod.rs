@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Tracklog scoring: what a flight is worth under a ruleset.
+//! Scoring of a track against a ruleset.
+//!
+//! [`Scorer`] prepares a window of fixes and [`Scorer::solve`] searches it. A [`Ruleset`] holds the
+//! rules. A [`ScoringResult`] is the answer.
+//!
+//! - `engine`: the branch-and-bound search.
+//! - `rules`: the rules, read from JSON.
+//! - `shapes`: the geometries that the rules score.
+//! - `cache`: the caches of the search.
+//!
+//! `documentation/scoring.md` gives the design in detail.
 
 mod cache;
 mod engine;
@@ -13,44 +23,45 @@ pub use engine::Scorer;
 
 use serde::{Deserialize, Serialize};
 
+/// Rounds `meters` to the millimeter.
 pub(crate) fn round_mm(meters: f64) -> f64 {
     (meters * 1000.0).round() / 1000.0
 }
 
-/// The winning rule's result.
+/// Result of the best rule of a ruleset on one window.
 ///
-/// Every fix is an index into the track that was scored, not into the window. Kilometre values
-/// and `score` are rounded to two decimals, metre values to the millimetre.
+/// Each fix is an index into the track given to the [`Scorer`], not into the window. Kilometer
+/// values and `score` are rounded to two decimals. Meter values are rounded to the millimeter.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ScoringResult {
-    /// Name of the scoring ruleset, e.g. `"xcontest"`.
+    /// Name of the ruleset, for example `"xcontest"`.
     pub ruleset: String,
-    /// Name of the winning variant, e.g. `"triangle plat"`.
+    /// Name of the variant that scored, for example `"triangle plat"`.
     pub description: String,
-    /// Scored distance in meters, net of the penalty.
+    /// Scored distance in meters, after the penalty.
     pub distance_m: f64,
-    /// Closing leg of a circuit, in metres; 0 for an open polyline.
+    /// Length of the closing leg of a circuit, in meters. 0 for an open task.
     pub gap_m: f64,
-    /// Largest gap the winning variant closes, in meters; 0 for an open task.
+    /// Largest gap that the variant accepts, in meters. 0 for an open task.
     pub threshold_m: f64,
-    /// Scored distance in kilometers.
+    /// Scored distance in kilometers, after the penalty.
     pub distance_km: f64,
-    /// Final score, in the ruleset's points.
+    /// Score, in the points of the ruleset.
     pub score: f64,
-    /// What the rule charged for that gap, in kilometers off the distance.
+    /// Distance that the rule subtracts for the gap, in kilometers.
     pub penalty: f64,
-    /// Multiplier the rule scored at.
+    /// Multiplier of the variant.
     pub multiplier: f64,
-    /// Start of the scoring window.
+    /// First fix of the window.
     pub takeoff: usize,
-    /// Start fix of the task scored.
+    /// Fix where the task starts.
     pub entry: usize,
-    /// Turnpoints of the task.
+    /// Turnpoints of the task, in flight order.
     pub turnpoints: Vec<usize>,
-    /// Stop fix of the task scored.
+    /// Fix where the task ends.
     pub exit: usize,
-    /// End of the scoring window.
+    /// Last fix of the window.
     pub landing: usize,
-    /// Whether the task closes on itself.
+    /// `true` if the task is a circuit.
     pub circuit: bool,
 }

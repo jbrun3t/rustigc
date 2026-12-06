@@ -1,28 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! The vertex DP every shape bounds with, and the leg matrices it walks.
+//! Vertex DP for the bound of each shape, and the leg matrices that it reads.
+//!
+//! A bound uses one vertex of each turnpoint box. The DP finds the best path through them with one
+//! pass per leg, not one pass per combination of vertices.
 
 use crate::utils::geometry::{Fcc, PointDistance, SPoint, Vertices};
 
 use super::{Candidate, Scorer};
 use super::{Path, Transitions};
 
-/// Leg distances between two turnpoint boxes, destination-major: a row holds every leg reaching one
-/// vertex of the destination box, which is the layer [`dynamic_search`] carries forward.
+/// FCC leg distances between the vertices of two turnpoint boxes.
+///
+/// The layout is destination-major: one row holds the legs that arrive at one vertex of the
+/// destination box. [`dynamic_search`] makes its next layer from one row at a time.
 #[derive(Debug, Clone, Copy)]
 pub struct TransitionMatrix {
+    /// Row-major storage. Only the first `rows * cols` cells are valid.
     cells: [f64; 16],
+    /// Number of destination vertices.
     rows: usize,
+    /// Number of source vertices.
     cols: usize,
 }
 
 impl TransitionMatrix {
-    /// Every leg from a vertex of `src` to a vertex of `dst`.
+    /// Computes each leg from a vertex of `src` to a vertex of `dst`. Each slice must hold 1 to 4
+    /// vertices.
     pub fn new(src: &[SPoint], dst: &[SPoint]) -> Self {
         let (rows, cols) = (dst.len(), src.len());
         let mut cells = [0f64; 16];
 
-        // Row `i` starts at `i * cols`, which is what `rows` relies on to cut them back apart.
+        // Row `i` starts at `i * cols`. `rows` relies on this layout.
         for (row, to) in cells.chunks_exact_mut(cols).zip(dst) {
             for (cell, from) in row.iter_mut().zip(src) {
                 *cell = Fcc::distance(from, to);
@@ -32,19 +41,26 @@ impl TransitionMatrix {
         TransitionMatrix { cells, rows, cols }
     }
 
-    /// One row per destination vertex, each holding one leg per source vertex.
+    /// Returns one row per destination vertex. Each row holds one leg per source vertex.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[f64]> {
         self.cells[..self.rows * self.cols].chunks_exact(self.cols)
     }
 }
 
-/// Vertices of each range's bounding box, in turnpoint order.
+/// Returns the box vertices of each range of `c`, in turnpoint order.
 pub fn candidate_to_path(scorer: &Scorer, c: &Candidate) -> Path {
     c.ranges.iter().map(|r| scorer.bbox(r).vertices()).collect()
 }
 
-/// Best path through one vertex of each turnpoint box, in order, `pick` choosing longest or
-/// shortest. `entry` and `exit` are the terminal costs of the first and last box's vertices.
+/// Finds the best path through one vertex of each turnpoint box, in order.
+///
+/// - `entry`: start cost of each vertex of the first box.
+/// - `exit`: end cost of each vertex of the last box.
+/// - `transitions`: one matrix per leg, in order.
+/// - `pick`: `f64::max` for the longest path, `f64::min` for the shortest.
+///
+/// `pick` must ignore a NaN argument, as `f64::max` and `f64::min` do. NaN is the start value of
+/// each fold.
 pub fn dynamic_search<F>(
     entry: &[f64],
     exit: &[f64],
@@ -54,7 +70,7 @@ pub fn dynamic_search<F>(
 where
     F: Fn(f64, f64) -> f64,
 {
-    // One distance per vertex of the current box, so at most 4.
+    // One distance per vertex of the current box: 4 at most.
     let mut distances = [f64::NAN; 4];
     let mut next = [f64::NAN; 4];
     let mut len = entry.len();
@@ -62,7 +78,7 @@ where
     distances[..len].copy_from_slice(entry);
 
     for tb in transitions {
-        // Best way to reach each vertex of the next box.
+        // Best path to each vertex of the next box.
         for (i, tbv) in tb.rows().enumerate() {
             debug_assert_eq!(len, tbv.len());
 
@@ -85,18 +101,22 @@ where
         .fold(f64::NAN, pick)
 }
 
-/// One [`TransitionMatrix`] per leg of `iter`, in order.
+/// Creates one [`TransitionMatrix`] per pair of `iter`, in order.
+///
+/// With `circuit`, the first matrix is transposed. Its rows are then indexed by a vertex of the
+/// first turnpoint, because [`circuit_dynamic_search`] runs one DP per start vertex.
+///
+/// [`circuit_dynamic_search`]: super::circuit::circuit_dynamic_search
 pub fn transition_matrices<'a, I>(iter: I, circuit: bool) -> Transitions
 where
     I: Iterator<Item = (&'a Vertices<SPoint>, &'a Vertices<SPoint>)>,
 {
-    // For a circuit, the first matrix is transposed so its rows are indexed by a vertex of TP1:
-    // `circuit_dynamic_search` runs one DP per origin.
+    // Only the first matrix of a circuit is transposed.
     let mut flip = circuit;
     let mut transition = Transitions::new();
 
     for pair in iter {
-        // Swapping the pair transposes the matrix.
+        // A swap of the pair transposes the matrix.
         let (a, b) = if flip {
             (pair.1, pair.0)
         } else {

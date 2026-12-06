@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! B-record (position fix) parser.
+//! Parser for the B-record (position fix).
 //!
-//! Format `BHHMMSSDDMMmmmNDDDMMmmmEVPPPPPGGGGG`, then the extension fields the I-record lays out:
-//! - `HHMMSS`: UTC time
-//! - `DDMMmmmN`, `DDDMMmmmE`: latitude and longitude, degrees and minutes to three decimals
-//! - `V`: `A` for a 3D fix, `V` otherwise
-//! - `PPPPP`, `GGGGG`: pressure and GNSS altitude, in meters
+//! The format is `BHHMMSSDDMMmmmNDDDMMmmmEVPPPPPGGGGG`, then the extension fields that the I-record
+//! defines:
+//!
+//! - `HHMMSS`: UTC time.
+//! - `DDMMmmmN`, `DDDMMmmmE`: latitude and longitude, in degrees and minutes with three decimals.
+//! - `V`: `A` for a 3D fix, `V` if not.
+//! - `PPPPP`, `GGGGG`: pressure altitude and GNSS altitude, in meters.
 
 use std::fmt;
 
@@ -25,21 +27,23 @@ use serde::{Deserialize, Serialize};
 
 /// One position fix.
 ///
-/// The timestamp counts milliseconds from the origin [`Log::datetime`] states and carries no date.
+/// The timestamp counts milliseconds from the instant that [`Log::datetime`] gives. It holds no
+/// date.
 ///
-/// `repr(C)`, 32 bytes: the `u32` timestamp, 4 bytes of padding, then the `f64` and `i32` fields.
-/// Bindings read a track as raw bytes in this layout, so the field order is fixed.
+/// The layout is `repr(C)`, 32 bytes: the `u32` timestamp, 4 bytes of padding, then the `f64` and
+/// `i32` fields. The bindings read a track as raw bytes in this layout, so do not change the order
+/// of the fields.
 ///
 /// [`Log::datetime`]: crate::Log::datetime
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Fix {
-    /// Milliseconds since UTC midnight of the flight's first day. A flight crossing midnight
-    /// keeps counting past 86,400,000, so this can exceed one day.
+    /// Milliseconds from UTC midnight of the first day of the flight. For a flight over midnight,
+    /// the value continues above 86 400 000.
     pub timestamp: u32,
-    /// Latitude in decimal degrees, north positive.
+    /// Latitude in decimal degrees, positive to the north.
     pub lat: f64,
-    /// Longitude in decimal degrees, east positive.
+    /// Longitude in decimal degrees, positive to the east.
     pub lon: f64,
     /// Pressure altitude in meters.
     pub baro_alt: i32,
@@ -57,6 +61,7 @@ impl fmt::Display for Fix {
     }
 }
 
+/// `x` is the longitude and `y` is the latitude.
 impl crate::utils::geometry::PointCoords<f64> for Fix {
     #[inline]
     fn x(&self) -> f64 {
@@ -69,14 +74,14 @@ impl crate::utils::geometry::PointCoords<f64> for Fix {
     }
 }
 
+/// Fix as its B-record holds it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-/// A fix as its B-record holds it.
 pub struct RawFix<'a> {
-    /// The position itself.
+    /// Position.
     pub fix: Fix,
-    /// Whether the recorder called the fix a valid 3D one.
+    /// `true` if the recorder marks the fix as a valid 3D fix.
     pub valid: bool,
-    /// Extension bytes past the fixed part, laid out by the file's I-record.
+    /// Extension bytes after the fixed part. The I-record of the file gives their layout.
     pub ext: &'a [u8],
 }
 
@@ -114,17 +119,17 @@ impl<'a> From<RawFix<'a>> for Record<'a> {
     }
 }
 
-/// Five-digit altitude in meters, sign allowed.
+/// Parses a 5-character altitude in meters. A sign is accepted.
 fn altitude(input: &mut &[u8]) -> PResult<i32> {
     n_digits(5).parse_next(input)
 }
 
-/// `A` (valid 3D fix) or `V`.
+/// Parses `A` (valid 3D fix) as `true` and `V` as `false`.
 fn valid3d(input: &mut &[u8]) -> PResult<bool> {
     alt(((b'A').value(true), (b'V').value(false))).parse_next(input)
 }
 
-/// The fixed part of a B-record past the letter, with the validity flag.
+/// Parses the fixed part of a B-record after the letter. Returns the fix and its validity flag.
 fn fix(input: &mut &[u8]) -> PResult<(Fix, bool)> {
     (ts_to_ms, latitude, longitude, valid3d, altitude, altitude)
         .map(|(t, ns, ew, v, baro_alt, gnss_alt)| {
@@ -142,7 +147,7 @@ fn fix(input: &mut &[u8]) -> PResult<(Fix, bool)> {
         .parse_next(input)
 }
 
-/// Parses one B-record; whatever follows the fixed part is kept as extension bytes.
+/// Parses one B-record. The bytes after the fixed part are kept as extension bytes.
 pub fn b_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     delimited(b'B', (fix, till_robust_ending), robust_ending_eof)
         .map(|((fix, valid), ext)| RawFix { fix, valid, ext }.into())
@@ -220,7 +225,7 @@ mod tests {
         };
     }
 
-    /// The human-readable form says "none" for a fix without extension.
+    /// The form for a human reader says "none" for a fix without extension.
     #[test]
     fn test_alternate_no_extension() {
         let line = b"B1200003000000N12000000EA0050000500\n";

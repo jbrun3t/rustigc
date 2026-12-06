@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Entry for the single-executable build, where the wasm rides along as an asset.
+// Entry for the single-executable build, where the wasm is an asset of the executable.
 //
-// A single executable's `require` reaches built-in modules only, so nothing here may look at the
-// file system. `getRawAsset` hands over the bundled bytes without copying them.
+// The `require` of a single executable gets only built-in modules, so this file must not use the
+// file system. `getRawAsset` gives the bundled bytes without a copy.
 
 import { getRawAsset } from "node:sea";
 

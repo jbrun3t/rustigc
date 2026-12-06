@@ -1,27 +1,41 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Branch-and-bound search scoring a flight against a ruleset.
+//! Branch-and-bound search that scores a window against a ruleset.
 //!
-//! A run evaluates every rule of the ruleset at once: candidates of all rules share one heap, the
-//! caches and the pruning floor.
+//! One run evaluates all the rules of the ruleset. The candidates of all the rules share one heap,
+//! the caches and the floor.
 //!
-//! **Branch.** A [`Candidate`] holds one `[start, end]` fix-index range per searched point. A split
-//! cuts one of them, giving two children.
+//! - **Branch.** A [`Candidate`] holds one range of fix indices for each searched point. A split
+//!   cuts one range in two and gives two children.
+//! - **Distance bound.** `Shape::bound` gives the longest distance through the vertices of the
+//!   bounding boxes of the candidate, within the constraints of the shape.
+//! - **Score bound.** The score of the rule at the distance bound. No path in the candidate scores
+//!   more.
+//! - **Peek.** `Shape::peek` measures the distance through one fix of each range. A real flight
+//!   path has this distance, so its score is a valid floor.
+//! - **Floor.** The floor is the highest score found so far, for all the rules. The search drops
+//!   each candidate whose score bound is below the floor.
+//! - **End.** The heap gives the highest score bound first. The first leaf that comes off the heap
+//!   is the result.
 //!
-//! **Bound.** `Shape::bound` maximises the distance over the vertices of the candidate bounding
-//! boxes, under whatever its own geometry also constrains.
+//! # FCC and geodesic distances
 //!
-//! **Peek.** `Shape::peek` measures the distance through one real fix of each range: a score some
-//! flight reaches.
+//! The search measures distances with FCC. The report measures them on the geodesic. The two agree
+//! within a known margin, see `shapes::margin`.
 //!
-//! **Steps.** Distances are measured on FCC, within a known margin of the geodesic the report
-//! measures. A score is FCC distance rated by a variant, and the variant is a step: a closing
-//! reach, a constraint. The geodesic picks it on a leaf, the bound stretched by the margin on a
-//! node, the peek shrunk by it for the floor; a balanced circuit decides its ratio the same way.
-//! Every candidate stays ranked on FCC distances, so a near-tie resolves in FCC order: the result
-//! is within the margin of the geodesic optimum, and on the right side of every step.
+//! A step is a threshold of a variant: at its closing limit and at each constraint, the score
+//! changes abruptly. The geodesic distance decides each step, so that the search and the report
+//! agree:
 //!
-//! **Floor.** The highest score found so far, all rules included.
+//! - on a leaf, the geodesic distance selects the variant;
+//! - on a node, the distance bound increased by the margin selects it, see [`Scorer::stretch`];
+//! - for the floor, the peek decreased by the margin selects it, see [`Scorer::shrink`].
+//!
+//! A balanced circuit applies its ratio in the same way.
+//!
+//! The rank of each candidate uses FCC distances, so FCC decides between two almost equal
+//! candidates. The result is therefore within the margin of the geodesic optimum, and on the
+//! correct side of each step.
 
 use crate::TrackError;
 use crate::utils::geometry::{
@@ -38,43 +52,57 @@ use super::rules::{Rule, Ruleset};
 use super::shapes::margin::Band;
 use super::{ScoringResult, round_mm};
 
-// How many times larger a range's box area must be than the widest range's to take the split.
-// Tuned on runtime only.
+/// Area ratio above which the box of a range takes the split from the widest range.
+///
+/// The value comes from run time measurements only.
 const AREA_OVERRIDE: f64 = 2.5;
 
-/// A node of the search: one fix-index range per searched point.
+/// Node of the search: one range of fix indices for each searched point.
 #[derive(Debug, Clone)]
 pub struct Candidate {
+    /// Inclusive `[start, end]` range of each point, in flight order. [`Candidate::new`] keeps the
+    /// ranges in order.
     pub ranges: Vec<[usize; 2]>,
+    /// `true` if each range holds one fix.
     leaf: bool,
 }
 
 impl Candidate {
+    /// Returns the number of fixes in range `i`, minus one.
     fn rlen(&self, i: usize) -> usize {
         self.ranges[i][1].saturating_sub(self.ranges[i][0])
     }
 
-    /// Whether every range is down to one fix.
+    /// Returns `true` if each range holds one fix.
     fn is_leaf(&self) -> bool {
         self.leaf
     }
 
+    /// Returns `true` if the first and the last range share a fix.
+    ///
+    /// A circuit has no closing pair while they overlap.
     pub fn first_last_overlap(&self) -> bool {
         let first = self.ranges.first().unwrap();
         let last = self.ranges.last().unwrap();
         first[1] >= last[0]
     }
 
-    /// First fix of each range: the turnpoints, on a leaf.
+    /// Returns the first fix of each range. On a leaf, these fixes are the turnpoints.
     pub(crate) fn positions(&self) -> Vec<usize> {
         self.ranges.iter().map(|r| r[0]).collect()
     }
 
+    /// Creates a candidate from `ranges` and puts the ranges in flight order.
+    ///
+    /// A turnpoint cannot start before the previous one, and cannot end after the next one. `new`
+    /// trims the ranges accordingly, so each sequence of fixes taken from the ranges is
+    /// chronological.
+    ///
+    /// `ranges` must not be empty.
     pub(crate) fn new(mut ranges: Vec<[usize; 2]>) -> Self {
         let len = ranges.len() - 1;
 
-        // Turnpoints are flown in order: TP(n+1) cannot start before TP(n), and TP(n) cannot end
-        // after TP(n+1). Trimming both keeps any fix sequence picked from the ranges chronological.
+        // A range cannot start before the previous one, and cannot end after the next one.
         for i in 0..len {
             ranges[i + 1][0] = max(ranges[i][0], ranges[i + 1][0]);
         }
@@ -87,18 +115,23 @@ impl Candidate {
         Candidate { ranges, leaf }
     }
 
-    /// Root of the search: every turnpoint over the whole window.
+    /// Creates the root of the search: `c` ranges, each over the full window of `size` fixes.
     fn initial(size: usize, c: usize) -> Self {
         debug_assert!(c >= 1);
 
         Self::new(vec![[0, size - 1]; c])
     }
 
-    /// Splits one range at its midpoint: the widest, unless another range's box is more than
-    /// [`AREA_OVERRIDE`] times larger by area, in degrees squared.
+    /// Splits one range at its middle and returns the two children.
     ///
-    /// The choice only steers the search, never its result. A gap in the track inflates a box well
-    /// beyond its fix count; splitting it first keeps the search from grinding down to the leaves.
+    /// The split is on the widest range, unless the box of a different range has an area more than
+    /// [`AREA_OVERRIDE`] times larger. Areas are in square degrees.
+    ///
+    /// The selection changes the speed of the search, not its result. A gap in the track makes a
+    /// box much larger than its number of fixes suggests. An early split of that box prevents a
+    /// slow descent to the leaves.
+    ///
+    /// Do not call `split` on a leaf.
     fn split(&self, scorer: &Scorer) -> [Self; 2] {
         debug_assert!(!self.leaf);
 
@@ -110,7 +143,7 @@ impl Candidate {
         }
 
         let area = |range: &[usize; 2]| {
-            // A cache hit: `eval` built these boxes.
+            // `eval` built these boxes, so each call is a cache hit.
             let b = scorer.bbox(range);
             (b.max.x() - b.min.x()) * (b.max.y() - b.min.y())
         };
@@ -139,15 +172,22 @@ impl Candidate {
     }
 }
 
-/// A candidate on the heap, ordered by `bound`: its rule's score at the candidate's upper bound.
+/// Candidate on the heap, with its rule.
+///
+/// The order of the heap is the order of `bound`.
 #[derive(Debug)]
 struct Solution<'r> {
+    /// Score bound: the score of the rule at the distance bound of the candidate. On a leaf, the
+    /// score of the leaf.
     bound: f64,
+    /// Candidate that the rule scores.
     candidate: Candidate,
+    /// Rule that scores the candidate.
     rule: &'r Rule,
 }
 
 impl Solution<'_> {
+    /// Returns `true` if the candidate is a leaf.
     fn is_leaf(&self) -> bool {
         self.candidate.is_leaf()
     }
@@ -173,13 +213,17 @@ impl PartialEq for Solution<'_> {
 
 impl Eq for Solution<'_> {}
 
-/// A scoring window, prepared once and searched by [`Scorer::solve`].
+/// Scoring window, prepared once and searched by [`Scorer::solve`].
 ///
-/// [`Log::score`] does both steps in one call. Build a `Scorer` to score one window under several
-/// rulesets: the fix layout, the caches and the latitude band are then set up once.
+/// [`Log::score`] does the two steps in one call. Create a `Scorer` to score one window with more
+/// than one ruleset: the preparation and the caches are then shared.
 ///
-/// Any [`PointCoords`] slice will do, no [`Log`] needed. `x` is longitude, `y` latitude, decimal
-/// degrees, in flight order.
+/// A `Scorer` does not need a [`Log`]. It accepts a slice of any [`PointCoords`] type. `x` is the
+/// longitude and `y` the latitude, in decimal degrees. The points must be in flight order.
+///
+/// A `[f64; 2]` point is `[latitude, longitude]`: slot 0 is `y`.
+///
+/// A `Scorer` is not `Sync`, because its caches use interior mutability.
 ///
 /// ```no_run
 /// use rustigc::{Log, Ruleset, Scorer};
@@ -199,14 +243,21 @@ impl Eq for Solution<'_> {}
 /// [`PointCoords`]: crate::PointCoords
 #[derive(Debug)]
 pub struct Scorer {
+    /// Fixes of the window as `[lat, lon]`. The longitudes are unwrapped if the window crosses the
+    /// antimeridian.
     pub(super) track: Vec<SPoint>,
+    /// Search caches, shared by all the rules and all the calls to [`Scorer::solve`].
     pub(super) caches: Caches,
+    /// Latitude band of the window, for the FCC margin.
     band: Band,
+    /// Index of the first fix of the window in the track of the caller.
     offset: usize,
 }
 
-/// Rejects fewer than two points, or a point that is not a finite latitude within ±90 and longitude
-/// within ±180. A NaN would break the heap's ordering, a longitude past 180 the antimeridian check.
+/// Checks that `track` has two points or more, and that each point is a finite latitude within ±90
+/// and a finite longitude within ±180.
+///
+/// A NaN breaks the order of the heap. A longitude beyond 180 breaks the antimeridian check.
 fn check_points<P: PointCoords<f64>>(track: &[P]) -> Result<(), TrackError> {
     if track.len() < 2 {
         return Err(TrackError::TooFewPoints {
@@ -226,7 +277,7 @@ fn check_points<P: PointCoords<f64>>(track: &[P]) -> Result<(), TrackError> {
 }
 
 impl Scorer {
-    /// Latitude band of a window, from the furthest its fixes reach from the equator.
+    /// Returns the latitude band of `track`, from its largest absolute latitude.
     fn band(track: &[SPoint]) -> Band {
         let lat = track
             .iter()
@@ -234,23 +285,26 @@ impl Scorer {
         Band::of(lat)
     }
 
-    /// Longest geodesic FCC may measure as `distance`, for this window's latitudes.
+    /// Returns the longest geodesic distance of a path whose FCC distance is `distance`, at the
+    /// latitudes of this window.
     pub(super) fn stretch(&self, distance: f64) -> f64 {
         distance / (1.0 - self.band.margin(distance))
     }
 
-    /// Shortest geodesic FCC may measure as `distance`, for this window's latitudes.
+    /// Returns the shortest geodesic distance of a path whose FCC distance is `distance`, at the
+    /// latitudes of this window.
     pub(super) fn shrink(&self, distance: f64) -> f64 {
         distance / (1.0 + self.band.margin(distance))
     }
 
-    /// `BBox` covering `range`.
+    /// Returns the bounding box of the fixes in `range`.
     pub(super) fn bbox(&self, range: &[usize; 2]) -> BBox<SPoint> {
         self.caches.bbox(self, range)
     }
 
-    /// Closest pair of fixes between `[0, entry_stop]` and `[exit_start, last]`, as
-    /// `(entry, exit, distance)`.
+    /// Finds the closest pair of fixes between `[0, entry_stop]` and `[exit_start, last]`.
+    ///
+    /// Returns `(entry, exit, distance)`.
     pub(super) fn closing(
         &self,
         entry_stop: usize,
@@ -259,7 +313,7 @@ impl Scorer {
         self.caches.closing(self, entry_stop, exit_start)
     }
 
-    /// Reach of `leg` from each vertex of `bbox`, the turnpoint box covering `range`.
+    /// Returns the length of `leg` from each vertex of `bbox`. See [`Caches::terminals`].
     pub(super) fn terminals(
         &self,
         leg: Leg,
@@ -270,14 +324,25 @@ impl Scorer {
         self.caches.terminals(self, leg, range, bbox, vertices)
     }
 
-    /// Fix `leg` lands on when it hangs off the turnpoint at index `tp`.
+    /// Returns the fix where `leg` ends when it starts at the turnpoint `tp`.
     pub(super) fn end(&self, leg: Leg, tp: usize) -> usize {
         self.caches.end(self, leg, tp)
     }
 
-    /// Evaluates `candidate` under `rule`: the solution to push, and the score the floor may rise
-    /// to. `None` for a non-leaf that cannot reach `floor` even with no gap, and for a leaf
-    /// below it, rejected by the shape on the geodesic re-measure, or valid under no variant.
+    /// Evaluates `candidate` with `rule`.
+    ///
+    /// Returns `(solution, score)`: the solution to push on the heap, and a score that the floor
+    /// can rise to.
+    ///
+    /// Returns `None` for a candidate that cannot be the result:
+    ///
+    /// - a candidate whose score at its distance bound, with a gap of 0, is below `floor`;
+    /// - a leaf whose score is below `floor`;
+    /// - a leaf that the shape refuses on the geodesic measure;
+    /// - a leaf that no variant accepts.
+    ///
+    /// The first test is before the gap computation on purpose. The gap is the expensive part, and
+    /// this test removes most candidates.
     fn eval<'r>(
         &self,
         rule: &'r Rule,
@@ -286,11 +351,13 @@ impl Scorer {
     ) -> Option<(Solution<'r>, f64)> {
         let shape = rule.shape();
 
-        // The geodesic of a leaf below may reach the stretched bound: it picks the variant.
+        // The geodesic distance of a leaf below this node can be as long as the stretched bound, so
+        // the stretched bound selects the variant.
         let bound = shape.bound(self, &candidate);
         let stretched = self.stretch(bound);
 
-        // A gap of 0 is the most a rule can be given, so this prunes on the real gap too.
+        // A gap of 0 gives the highest score. If that score is below the floor, the score with the
+        // real gap is below it too.
         if rule.score(stretched, bound, 0.0) < floor {
             return None;
         }
@@ -303,8 +370,8 @@ impl Scorer {
                 return None;
             }
 
-            // The geodesic task picks the variant, or drops the leaf when none applies. The score
-            // stays on FCC, the scale the nodes rank on.
+            // The geodesic task selects the variant. If no variant applies, the leaf is dropped.
+            // The score uses the FCC distance, as the nodes do.
             let task = shape.report(self, &candidate)?;
             debug_assert!(
                 self.shrink(bound) <= task.distance
@@ -329,7 +396,7 @@ impl Scorer {
             rule,
         };
 
-        // Cannot raise the floor: skip `peek`.
+        // This solution cannot raise the floor. Skip `peek`.
         if solution.bound < floor {
             return Some((solution, upper));
         }
@@ -337,23 +404,28 @@ impl Scorer {
         // TODO: Return None early if bound is re-usable
         let dist = shape.peek(self, &solution.candidate);
 
-        // The geodesic of the peeked circuit may be as short as the shrunk distance: it picks the
-        // variant, so the floor never rests on a step the geodesic would refuse.
+        // The geodesic distance of the peeked path can be as short as the shrunk distance, so the
+        // shrunk distance selects the variant. The floor then does not use a step that the geodesic
+        // refuses.
         let lower = rule.score(self.shrink(dist), dist, gap);
 
-        // A floor above the bound would prune the optimum.
+        // A floor above the bound removes the optimum.
         debug_assert!(upper >= lower);
 
         Some((solution, lower))
     }
 
-    /// Whether a solution is worth keeping: its bound reaches the floor and is above 0. The second
-    /// test matters while the floor is 0, when candidates that can never score would fill the heap.
+    /// Returns `true` if a solution with `bound` stays on the heap: `bound` is not below `floor`,
+    /// and is above 0.
+    ///
+    /// The second test is necessary while the floor is 0. Without it, candidates that cannot score
+    /// fill the heap.
     fn retain(bound: f64, floor: f64) -> bool {
         !(bound < floor || bound <= 0.0)
     }
 
-    /// One root solution per rule, and the floor they reach.
+    /// Evaluates the root candidate of each rule. Returns the solutions and the floor that they
+    /// give.
     fn seed<'r>(&self, rules: &'r [Rule]) -> (Vec<Solution<'r>>, f64) {
         let mut floor = 0.0;
         let mut solutions = Vec::new();
@@ -375,8 +447,10 @@ impl Scorer {
         (solutions, floor)
     }
 
-    /// Splits `solution` and evaluates both children; returns them with the highest floor they
-    /// reach.
+    /// Splits `solution` and evaluates the two children.
+    ///
+    /// Returns the children and the highest floor that they give. A child is `None` if `eval` drops
+    /// it.
     fn split<'r>(
         &self,
         solution: Solution<'r>,
@@ -401,8 +475,10 @@ impl Scorer {
         (children, highest)
     }
 
-    /// Builds the result of a leaf in the caller's track indices. `None` when the shape rejects its
-    /// task or no variant is valid for it, which `eval` keeps off the heap.
+    /// Creates the result of a leaf, with fix indices into the track of the caller.
+    ///
+    /// Returns `None` if the shape refuses the task or no variant accepts it. `eval` keeps such
+    /// leaves off the heap.
     fn report(&self, ruleset: &Ruleset, solution: &Solution) -> Option<ScoringResult> {
         let rule = solution.rule;
 
@@ -429,15 +505,32 @@ impl Scorer {
         })
     }
 
-    /// Prepares the fixes in `[start, stop]` for searching.
+    /// Prepares the fixes in `[start, stop]` of `track` for a search. `stop` is included.
     ///
-    /// Checks the window, not the coordinates, which must be finite degrees within range; use
-    /// [`Scorer::from_slice`] or [`Scorer::from_vec`] for points not checked yet.
+    /// `new` checks the window, not the coordinates. Each point must be a finite latitude within
+    /// ±90 and a finite longitude within ±180. For points that are not checked, use
+    /// [`Scorer::from_slice`] or [`Scorer::from_vec`].
     ///
     /// # Errors
     ///
-    /// [`TrackError::InvalidWindow`] when `start` is at or past `stop`,
-    /// [`TrackError::FixOutOfRange`] when `stop` reaches past `track`.
+    /// - [`TrackError::InvalidWindow`] if `start` is not before `stop`.
+    /// - [`TrackError::FixOutOfRange`] if `stop` is not an index in `track`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::{Ruleset, Scorer};
+    ///
+    /// // [latitude, longitude]
+    /// let track = [[45.00, 6.00], [45.05, 6.10], [45.20, 6.30], [45.35, 6.10], [45.20, 5.90]];
+    ///
+    /// let scorer = Scorer::new(&track, 1, 3)?;
+    /// let result = scorer.solve(&Ruleset::preset("xcontest")?).expect("nothing scored");
+    ///
+    /// // The fixes of the result are indices into `track`.
+    /// assert_eq!((result.takeoff, result.landing), (1, 3));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn new<P: PointCoords<f64>>(
         track: &[P],
         start: usize,
@@ -461,12 +554,25 @@ impl Scorer {
         ))
     }
 
-    /// Prepares the whole of `track`, [`Scorer::new`] without a window.
+    /// Prepares all of `track`, and checks its coordinates.
     ///
     /// # Errors
     ///
-    /// [`TrackError::TooFewPoints`] for fewer than two points,
-    /// [`TrackError::BadCoordinate`] for one that is not a finite degree pair.
+    /// - [`TrackError::TooFewPoints`] if `track` has less than two points.
+    /// - [`TrackError::BadCoordinate`] if a point is not a finite latitude within ±90 and a finite
+    ///   longitude within ±180.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::{Scorer, TrackError};
+    ///
+    /// // [latitude, longitude]
+    /// assert!(Scorer::from_slice(&[[45.0, 6.0], [45.1, 6.1]]).is_ok());
+    ///
+    /// let err = Scorer::from_slice(&[[45.0, 6.0], [f64::NAN, 6.1]]).unwrap_err();
+    /// assert_eq!(err, TrackError::BadCoordinate { index: 1 });
+    /// ```
     pub fn from_slice<P: PointCoords<f64>>(track: &[P]) -> Result<Self, TrackError> {
         check_points(track)?;
 
@@ -476,20 +582,33 @@ impl Scorer {
     /// Prepares an owned table of `[latitude, longitude]` points, in decimal degrees and in flight
     /// order.
     ///
-    /// Takes the buffer as is, without copying it.
+    /// `from_vec` uses the buffer directly. It copies the points only if the track crosses the
+    /// antimeridian.
     ///
     /// # Errors
     ///
-    /// [`TrackError::TooFewPoints`] for fewer than two points,
-    /// [`TrackError::BadCoordinate`] for one that is not a finite degree pair.
+    /// - [`TrackError::TooFewPoints`] if `track` has less than two points.
+    /// - [`TrackError::BadCoordinate`] if a point is not a finite latitude within ±90 and a finite
+    ///   longitude within ±180.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Scorer;
+    ///
+    /// let scorer = Scorer::from_vec(vec![[45.00, 6.00], [45.05, 6.10], [45.20, 6.30]])?;
+    /// # Ok::<(), rustigc::TrackError>(())
+    /// ```
     pub fn from_vec(track: Vec<[f64; 2]>) -> Result<Self, TrackError> {
         check_points(&track)?;
 
         Ok(Self::build(track, 0))
     }
 
-    /// A scorer over `[lat, lon]` points starting `offset` fixes into the caller's track.
-    /// Longitudes are unwrapped when the track crosses the antimeridian.
+    /// Creates a scorer from `[lat, lon]` points. `offset` is the index of the first point in the
+    /// track of the caller.
+    ///
+    /// `build` unwraps the longitudes if the track crosses the antimeridian.
     fn build(mut track: Vec<SPoint>, offset: usize) -> Self {
         if track.crosses_antimeridian() {
             track = track.iter().copied().unwrapped().collect();
@@ -506,9 +625,26 @@ impl Scorer {
         }
     }
 
-    /// Scores the window against every rule of `ruleset` and reports the best.
+    /// Scores the window with each rule of `ruleset` and returns the best result.
     ///
-    /// `None` when no rule scores the window.
+    /// Returns `None` if no rule scores the window.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::{Ruleset, Scorer};
+    ///
+    /// let points = vec![[45.00, 6.00], [45.05, 6.10], [45.20, 6.30],
+    ///                   [45.35, 6.10], [45.20, 5.90], [45.01, 6.01]];
+    ///
+    /// let scorer = Scorer::from_vec(points)?;
+    /// let result = scorer.solve(&Ruleset::preset("xcontest")?).expect("nothing scored");
+    ///
+    /// assert_eq!(result.description, "closed free triangle");
+    /// assert!(result.circuit);
+    /// assert_eq!(result.turnpoints.len(), 3);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn solve(&self, ruleset: &Ruleset) -> Option<ScoringResult> {
         let (solutions, mut floor) = self.seed(ruleset.rules());
@@ -523,7 +659,7 @@ impl Scorer {
                 break None;
             };
 
-            // Nothing left on the heap ranks above this leaf.
+            // No solution on the heap has a higher bound than this leaf.
             if solution.is_leaf() {
                 info!("Best {:?}", solution);
                 break self.report(ruleset, &solution);

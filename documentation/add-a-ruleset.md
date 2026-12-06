@@ -1,17 +1,22 @@
 # Adding a ruleset or rule
 
-A ruleset is a JSON file, loaded at run time with `Ruleset::from_json`.
+A ruleset is a JSON file. `Ruleset::from_json` loads it at run time.
 
-`rustigc/rulesets/samples/` holds example rulesets; they are not built in.
+`rustigc/rulesets/samples/` contains example rulesets. They are not built into the library.
 
-A rule only says which geometry was flown and what its distance and closing gap are worth.
+A rule states only two things: the geometry of the flight, and the score for its distance and its
+closing gap.
 
 ---
 
 ## The file
 
-Three levels: a ruleset lists rules, a rule prices one geometry through one or more variants, and a
-variant states how its geometry closes and what it requires, alongside its name and multiplier.
+The file has three levels:
+
+* A ruleset is a list of rules.
+* A rule scores one geometry with one or more variants.
+* A variant has a name and a multiplier. It also states the closing of its geometry and its
+  constraints.
 
 ```json
 {
@@ -31,57 +36,62 @@ variant states how its geometry closes and what it requires, alongside its name 
 
 ## Closing
 
-A variant over a circuit states one `closing`; one over an open shape states none. The loader
-refuses a variant that disagrees with its shape.
+A variant of a circuit has one `closing`. A variant of an open shape has none. The loader refuses a
+variant that disagrees with its shape.
 
-| `type` | | |
+| `type` | Fields | Limit |
 |---|---|---|
-| `distance` | `distance_m`, `penalized` | closes out to a gap of `distance_m` meters |
-| `ratio` | `ratio`, `penalized` | closes out to a gap of `ratio` times the distance |
+| `distance` | `distance_m`, `penalized` | the gap can be `distance_m` meters at most |
+| `ratio` | `ratio`, `penalized` | the gap can be `ratio` times the distance before the penalty at most |
 
-`penalized` is required: `true` charges the gap its own length, `false` waives it.
+`penalized` is mandatory. With `true`, the gap is subtracted from the distance. With `false`, the gap
+is free.
 
-A gap beyond that limit does not close.
+With a gap above the limit, the variant is not valid and the next variant of the rule is tried.
 
-A rulebook pricing one gap two ways is two variants of the same rule, each with its own
-closing. For example, the French CFD waives the first 3 km, then charges in full out to 5 %.
+If a rulebook charges one gap in two ways, write two variants of the same rule, each with its own
+closing. For example, in the French CFD the first 3 km are free, and a larger gap is penalized in full
+up to 5 %.
 
 ## Constraints
 
-Optional. A variant requires **everything** it lists.
+Constraints are optional. A variant must meet **all** the constraints in its list.
 
-| `type` | | |
+| `type` | Fields | Effect |
 |---|---|---|
-| `min_score` | `points` | earns nothing below this score |
-| `min_distance` | `meters` | earns nothing below this scoring distance |
+| `min_score` | `points` | no score below this score |
+| `min_distance` | `meters` | no score below this scored distance |
 
 ## Variants
 
-Listed **best rate first**. The first valid one wins, so a better rate further down would not
-be reached; the loader refuses a multiplier that rises down the list.
+The first valid variant gives the score, regardless of its multiplier. The variants must be ordered
+from the **highest multiplier to the lowest**. If not, a longer flight can score less. The loader
+refuses a multiplier that is higher than that of the variant before it.
 
-What the report calls the threshold is the closing limit of the variant that won, not of the rule.
+The threshold in the report is the closing limit of the variant that scored, not of the rule.
 
 ## Shapes
 
-`shape` picks a geometry by its `type` and parameters.
+`shape` selects a geometry by its `type` and its parameters.
 
-| `type` | | Note |
+| `type` | Fields | Note |
 |---|---|---|
-| `open_polyline` | `points` | **ends included**: a "3 turnpoint" rule is `"points": 5` |
+| `open_polyline` | `points` | **the ends are included**: a rule with 3 turnpoints is `"points": 5` |
 | `closed_circuit` | `turnpoints` | 2 turnpoints is an out-and-return |
-| `balanced_circuit` | `turnpoints`, `min_side` | shortest leg ≥ `min_side` of the total, per mille — `280` is the FAI 28 % rule |
+| `balanced_circuit` | `turnpoints`, `min_side` | shortest leg ≥ `min_side` per mille of the total: `280` is the FAI 28 % rule |
 
-Only the combinations built into the library exist; any other is refused as an unknown shape. Each
-one is compiled on its own so the search can be optimized for it.
+Only the combinations that are built into the library are available. The loader refuses all others as
+an unknown shape. Each combination is compiled separately, so that the compiler can optimize the
+search for it.
 
 ## Units
 
-Everything is **unrounded meters**, and a multiplier applies to meters. Rounding to kilometers and
-points happens once, at report time, so `min_score` is on the meter scale too — 15 points is
-`15000.0`.
+All values are in **meters, not rounded**, and a multiplier applies to meters. The conversion to
+kilometers and points is done once, in the report. `min_score` is therefore also on the meter scale:
+15 points is `15000.0`.
 
 ## Pitfalls
 
-**A rate must never improve as the gap grows, nor worsen as distance grows.** Variants listed best
-rate first keep it: a threshold is then a step up.
+**The multiplier that applies must not increase when the gap increases, and must not decrease when
+the distance increases.** A list with the best multiplier first has this property: the score then
+increases at each threshold.

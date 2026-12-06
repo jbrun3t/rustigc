@@ -2,7 +2,8 @@
 
 //! Iterator adapters over slices.
 
-/// Consecutive pairs of `s`; `wraps` adds the last-to-first one, closing a circuit.
+/// Returns the consecutive pairs of `s`. With `wraps`, one more pair goes from the last item to the
+/// first one, which closes a circuit.
 pub fn pairs<T>(s: &[T], wraps: bool) -> impl Iterator<Item = (&T, &T)> + '_ {
     s.iter().zip(s.iter().cycle().skip(1)).take(if wraps {
         s.len()

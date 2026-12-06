@@ -24,9 +24,11 @@ const MAX_VARIO: f64 = 30.0;
 /// altitude and the GNSS altitude change in the same direction ([`baro_inverted`]).
 const BARO_LAG: usize = 30;
 
-// The scales of the ground speed (m/s), the turn rate (°/s) and the climb rates (m/s).
+/// Scale of the ground speed, in m/s.
 const SPEED_SCALE: f64 = 10.0;
+/// Scale of the turn rate, in °/s.
 const TURN_SCALE: f64 = 15.0;
+/// Scale of the two climb rates, in m/s.
 const VARIO_SCALE: f64 = 2.0;
 
 /// The limit of each scaled value: a value stays within ±[`CLAMP`].
@@ -40,7 +42,9 @@ const HOLE_S: f64 = 10.0;
 /// flag is true.
 #[derive(Default)]
 struct Measure {
+    /// Value of each leg.
     value: Vec<f64>,
+    /// Flag of each leg: `true` if the value could be measured.
     ok: Vec<bool>,
 }
 

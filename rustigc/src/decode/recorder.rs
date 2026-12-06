@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! A-record (flight recorder identification) parser.
+//! Parser for the A-record (flight recorder identification).
 //!
-//! Format `AMMMSSS...`: a 3-character manufacturer code, then the serial number or logger id to
-//! the end of the line. `AFLA1BX` is manufacturer `FLA`, id `1BX`.
+//! The format is `AMMMSSS...`: a 3-character manufacturer code, then the serial number or logger id
+//! up to the end of the line. `AFLA1BX` is manufacturer `FLA`, id `1BX`.
 
 use std::fmt;
 
@@ -16,16 +16,16 @@ use super::utils::{n_alphanum, robust_ending_eof, till_robust_ending};
 
 use serde::{Deserialize, Serialize};
 
-/// The flight recorder that wrote the file (A-record).
+/// Flight recorder that wrote the file (A-record).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Recorder {
-    /// Three-letter manufacturer code, `"FLA"`, `"XCT"`, ... `"BAD"` when the file had no
-    /// A-record at all.
+    /// Three-letter manufacturer code: `"FLA"`, `"XCT"`, ... The value is `"BAD"` if the file has
+    /// no A-record.
     pub manufacturer: String,
     /// Serial number or logger id.
     pub uid: String,
-    /// Text past the id. The parser keeps the whole rest of the line in `uid` and leaves this
-    /// `None`.
+    /// Text after the id. The parser puts all the rest of the line in `uid` and leaves this field
+    /// at `None`.
     pub data: Option<String>,
 }
 

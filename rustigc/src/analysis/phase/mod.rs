@@ -28,6 +28,7 @@ use net::Network;
 /// The ground state. It is the first state of every model.
 pub const GROUND: usize = 0;
 
+/// The embedded model. It is loaded at the first use.
 static MODEL: LazyLock<Network> = LazyLock::new(|| {
     weights::load(include_bytes!("../../../models/phase.bin"))
         .expect("the embedded model")

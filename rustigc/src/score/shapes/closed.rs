@@ -11,8 +11,10 @@ use super::circuit::{Circuit, circuit_dynamic_search};
 use super::common::{candidate_to_path, transition_matrices};
 use super::{Candidate, Scorer, ShapeBound, ShapeKind, ShapePeek, ShapeSpec};
 
-/// A loop through `TP` turnpoints, tp1 -> ... -> tpn -> tp1. The gap between the flight's entry and
-/// exit is left for the rule to charge.
+/// Loop through `TP` turnpoints: tp1 -> ... -> tpn -> tp1.
+///
+/// The shape reports the gap between the entry and the exit of the flight. The rule gives the cost
+/// of that gap.
 #[derive(Debug)]
 pub struct ClosedCircuit<const TP: usize> {}
 
@@ -44,9 +46,9 @@ impl<const TP: usize> ShapePeek for ClosedCircuit<TP> {
 
         let track = &scorer.track;
 
-        // From the last fix of TP1 through the first fix of each following range, back to TP1.
-        // Ranges start in order, so clamping to the origin keeps the loop forward; a turnpoint
-        // that cannot advance yet collapses onto it.
+        // The path goes from the last fix of TP1, through the first fix of each next range, and
+        // back to TP1. The ranges start in order, so a clamp to the origin keeps the path
+        // chronological. A turnpoint whose range starts before the origin goes on the origin.
         let origin = c.ranges[0][1];
         let fixes = c.ranges[1..].iter().map(|r| r[0].max(origin));
 

@@ -2,9 +2,11 @@
 
 //! Scoring rules, read from JSON.
 //!
-//! A [`Ruleset`] lists [`Rule`]s; a rule scores one shape with variants, each a multiplier with
-//! an optional closing and a list of constraints. The presets are the files under
-//! `rulesets/presets/` in this crate.
+//! A [`Ruleset`] is a list of [`Rule`]s. A rule scores one shape with a list of variants. A variant
+//! has a multiplier, an optional closing and a list of constraints.
+//!
+//! The presets are the files in `rulesets/presets/` of this crate. `documentation/add-a-ruleset.md`
+//! gives the procedure to add one.
 
 mod closing;
 mod constraint;

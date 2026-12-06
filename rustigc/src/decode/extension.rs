@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! I- and J-record parsers: the extension fields appended to every B- or K-record.
+//! Parsers for the I- and J-records: the extension fields added to each B- or K-record.
 //!
-//! Format `Inn` then, per field, `SSFFCCC`: 1-based inclusive start and end bytes and a 3-letter
-//! code. `I033638FXA3940SIU4143ENL` puts FXA on bytes 36–38, SIU on 39–40 and ENL on 41–43.
-//! Positions are stored 0-based and end-exclusive within the extension area, so `start..finish`
-//! slices it directly.
+//! The format is `Inn`, then `SSFFCCC` for each field: the start byte and the end byte, 1-based and
+//! inclusive, and a 3-letter code. `I033638FXA3940SIU4143ENL` puts FXA on bytes 36–38, SIU on 39–40
+//! and ENL on 41–43.
+//!
+//! The stored positions are 0-based, end-exclusive, and relative to the extension area.
+//! `start..finish` is therefore a direct slice of that area.
 
 use std::fmt;
 
@@ -18,18 +20,18 @@ use super::utils::{n_alphanum, n_digits, robust_ending_eof};
 
 use serde::{Deserialize, Serialize};
 
+/// One extension field, as an I- or J-record defines it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(bound(deserialize = "'de: 'a"))]
-/// One extension field, as an I or J record defines it.
 pub struct RecordExtension<'a> {
-    /// First byte, 0-based within the extension area.
+    /// First byte, 0-based, in the extension area.
     pub start: usize,
     /// End byte, exclusive.
     pub finish: usize,
-    /// Three-letter code, e.g. `FXA`, `SIU`, `ENL`.
+    /// Three-letter code, for example `FXA`, `SIU`, `ENL`.
     pub tlc: &'a [u8],
-    /// Length of the owning record's fixed part, 35 for B and 7 for K; `Display` adds it back to
-    /// print the file's positions.
+    /// Length of the fixed part of the extended record: 35 for B, 7 for K. `Display` adds it to
+    /// print the positions of the file.
     pub offset: usize,
 }
 
@@ -50,11 +52,11 @@ impl fmt::Display for RecordExtension<'_> {
     }
 }
 
+/// Extension fields that an I- or J-record defines, in file order.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(bound(deserialize = "'de: 'a"))]
-/// The extension fields an I or J record defines, in the order they appear.
 pub struct Extensions<'a> {
-    /// The fields, each slicing its own span out of the record it extends.
+    /// Fields. Each one gives its slice of the record that it extends.
     pub vext: Vec<RecordExtension<'a>>,
 }
 
@@ -78,8 +80,11 @@ impl fmt::Display for Extensions<'_> {
     }
 }
 
-/// `nn` then the field definitions. Refused when the count disagrees with the fields, or a field
-/// starts inside the fixed part or ends before it starts.
+/// Returns a parser for `nn` and the field definitions. `offset` is the length of the fixed part of
+/// the extended record.
+///
+/// The parser refuses a count that disagrees with the number of fields, a field that starts in the
+/// fixed part, and a field that ends before its start.
 fn extension(offset: usize) -> impl for<'a> Fn(&mut &'a [u8]) -> PResult<Extensions<'a>> {
     move |input: &mut &[u8]| {
         (
@@ -104,14 +109,14 @@ fn extension(offset: usize) -> impl for<'a> Fn(&mut &'a [u8]) -> PResult<Extensi
     }
 }
 
-/// Parses one I-record, the fields extending every B-record.
+/// Parses one I-record: the fields that extend each B-record.
 pub fn i_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     delimited(b'I', extension(35), robust_ending_eof)
         .map(Record::I)
         .parse_next(input)
 }
 
-/// Parses one J-record, the fields extending every K-record.
+/// Parses one J-record: the fields that extend each K-record.
 pub fn j_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     delimited(b'J', extension(7), robust_ending_eof)
         .map(Record::J)

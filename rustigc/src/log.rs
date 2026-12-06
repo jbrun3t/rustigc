@@ -10,28 +10,34 @@ use crate::{Ruleset, ScoreError, Scorer, ScoringResult, decode::*};
 use log::warn;
 use serde::{Deserialize, Serialize};
 
-/// Share of invalid records at or above which a file is rejected, in tenths.
+/// Share of invalid records, in tenths, from which a file is refused.
 const BAD_RECORD_LIMIT: usize = 8;
 
-/// An IGC file, decoded.
+/// Decoded IGC file.
 ///
-/// Keeps the recorder, headers, fixes and task; comments, signatures and events are dropped, and
-/// [`RawLog`] keeps them. Build one with [`Log::new`], or from a [`RawLog`].
+/// A `Log` holds the recorder, the headers, the fixes and the task. It drops comments, signatures
+/// and events. A [`RawLog`] keeps them. Create a `Log` with [`Log::new`], or from a [`RawLog`].
 ///
-/// Invalid fixes and fixes whose timestamp does not advance are dropped, so `track` is strictly
-/// increasing in time.
+/// A `Log` also drops invalid fixes and fixes whose timestamp does not increase. The timestamps in
+/// `track` are therefore strictly increasing.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Log {
-    /// Flight recorder that produced the file (A-record); manufacturer `BAD` when it is missing.
+    /// Flight recorder that made the file (A-record). The manufacturer is `BAD` if the record is
+    /// missing.
     pub recorder: Recorder,
-    /// Flight metadata (H-records), keyed by 3-letter code: `"PLT"`, `"GTY"`, `"DTE"`, ...
+    /// Flight metadata (H-records), by 3-letter code: `"PLT"`, `"GTY"`, `"DTE"`, ... The iteration
+    /// order is not stable.
     pub headers: HashMap<String, HeaderData>,
-    /// Position fixes (B-records), in order, timestamps strictly increasing.
+    /// Position fixes (B-records), in order. Timestamps are strictly increasing.
     pub track: Vec<Fix>,
-    /// Task the pilot declared before the flight (C-records), if any.
+    /// Task that the pilot declared before the flight (C-records), if there is one.
     pub task: Option<Task>,
 }
 
+/// Converts records into a [`Log`].
+///
+/// Fails with [`DecodeError::Empty`] if there is no record, and with
+/// [`DecodeError::TooManyBadRecords`] if 80 % of the records or more are invalid.
 impl TryFrom<RawLog<'_>> for Log {
     type Error = DecodeError;
 
@@ -47,7 +53,7 @@ impl TryFrom<RawLog<'_>> for Log {
         let mut recorder: Option<Recorder> = None;
         let mut _bextensions: Option<Vec<RecordExtension>> = None;
         let mut bad_count: usize = 0;
-        // Below any timestamp, so the first fix passes.
+        // Lower than all timestamps, so the first fix is accepted.
         let mut last_ts: i64 = -1;
         let mut dropped: usize = 0;
 
@@ -109,27 +115,55 @@ impl TryFrom<RawLog<'_>> for Log {
 }
 
 impl Log {
-    /// Parses `input`, an IGC file read as bytes.
+    /// Parses `input`, the bytes of an IGC file.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::Parse`] when no record can be read at all,
-    /// [`DecodeError::TooManyBadRecords`] when at least 80% of them are invalid.
+    /// - [`DecodeError::Parse`] if no record can be read.
+    /// - [`DecodeError::TooManyBadRecords`] if 80 % of the records or more are invalid.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Log;
+    ///
+    /// let log = Log::new(b"AFLA1BX\nHFDTE150120\nB1101355206343N00006198WA005870055801005\n")?;
+    ///
+    /// assert_eq!(log.recorder.manufacturer, "FLA");
+    /// assert_eq!(log.track.len(), 1);
+    /// # Ok::<(), rustigc::DecodeError>(())
+    /// ```
     pub fn new(input: &[u8]) -> Result<Self, DecodeError> {
         let raw = RawLog::new(input)?;
         raw.try_into()
     }
 
-    /// Scores the fixes in `[start, stop]` against every rule of `ruleset`, reporting the best.
+    /// Scores the fixes in `[start, stop]` against each rule of `ruleset` and returns the best
+    /// result. `stop` is included.
     ///
-    /// The window is a pair of indices into [`Log::track`]; flight detection is the usual source
-    /// of one.
+    /// The window is a pair of indices into [`Log::track`]. [`Log::flights`] usually gives it.
     ///
-    /// `None` when no rule scores the window.
+    /// Returns `None` if no rule scores the window.
+    ///
+    /// To score one window with more than one ruleset, use a [`Scorer`].
     ///
     /// # Errors
     ///
-    /// [`ScoreError::Track`] when the window is not one this log's track holds.
+    /// [`ScoreError::Track`] if the window is not in the track of this log.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use rustigc::{Log, Ruleset};
+    ///
+    /// let log = Log::new(&std::fs::read("flight.igc")?)?;
+    /// let ruleset = Ruleset::preset("xcontest")?;
+    ///
+    /// if let Some(result) = log.score(&ruleset, 0, log.track.len() - 1)? {
+    ///     println!("{} points", result.score);
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn score(
         &self,
         ruleset: &Ruleset,
@@ -165,8 +199,8 @@ mod tests {
         assert_eq!(log.track[0].timestamp, 39_695_000);
     }
 
-    /// An empty `RawLog` is [`DecodeError::Empty`]; the bad-record ratio divides by the record
-    /// count.
+    /// A `RawLog` with no record gives [`DecodeError::Empty`]. Without this check, the ratio of bad
+    /// records divides by zero.
     #[test]
     fn log_from_recordless_rawlog() {
         let raw = RawLog {

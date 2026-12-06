@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+//! Scores an IGC file from stdin and prints the best task.
+
 use clap::{Parser, ValueEnum};
 
 use rustigc::*;
@@ -7,6 +9,7 @@ use std::io::{self, Read};
 
 use rustigc_tools::timezone::LocalTime;
 
+/// Examples that `--help` prints after the options.
 const EXAMPLES: &str = "\
 EXAMPLES:
     Score against the default ruleset:
@@ -76,6 +79,7 @@ struct Args {
     window: Option<(usize, usize)>,
 }
 
+/// Parses `start,stop` into a pair of fix indices.
 fn parse_window(s: &str) -> Result<(usize, usize), String> {
     let (start, stop) = s
         .split_once(',')
@@ -91,6 +95,8 @@ fn parse_window(s: &str) -> Result<(usize, usize), String> {
     Ok((start, stop))
 }
 
+/// Prints the result for a human reader: the flight date, one line per point of the task, then the
+/// score.
 fn human_output(log: &Log, result: &ScoringResult) {
     let local = LocalTime::new(log);
 
@@ -137,7 +143,8 @@ fn human_output(log: &Log, result: &ScoringResult) {
     println!();
 }
 
-/// The ruleset in the JSON file at `path`; exits on a file that cannot be read or used.
+/// Reads the ruleset from the JSON file at `path`. Exits if the file cannot be read or is not a
+/// valid ruleset.
 fn read_ruleset(path: &std::path::Path) -> Ruleset {
     std::fs::read_to_string(path)
         .map_err(|e| e.to_string())
@@ -167,7 +174,7 @@ fn main() -> io::Result<()> {
 
     let ruleset = match &args.ruleset_file {
         Some(path) => read_ruleset(path),
-        // clap only accepts preset ids.
+        // clap accepts only preset ids.
         None => Ruleset::preset(&args.ruleset).expect("ruleset accepted by clap"),
     };
 

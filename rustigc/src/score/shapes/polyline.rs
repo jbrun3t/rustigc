@@ -14,18 +14,20 @@ use super::{
     Task,
 };
 
-/// Open polyline of `POINTS` points, entry and exit included.
+/// Open polyline of `POINTS` points. The count includes the entry and the exit.
 #[derive(Debug)]
 pub struct OpenPolyline<const POINTS: usize> {}
 
 impl<const POINTS: usize> OpenPolyline<POINTS> {
-    /// Whether the ends are looked up as furthest points from the first and last turnpoint, instead
-    /// of searched as ranges.
+    /// `true` if the two ends come from the furthest-point caches. `false` if the search splits
+    /// them as ranges.
+    ///
+    /// The caches are used from 4 points. `documentation/furthest-cache.md` gives the reason.
     const TERMINALS: bool = POINTS > 3;
 }
 
 impl<const POINTS: usize> ShapeKind for OpenPolyline<POINTS> {
-    // At least 2 points. With `TERMINALS`, the two ends are not searched.
+    // 2 points or more. With `TERMINALS`, the search does not split the two ends.
     const CARDINALITY: usize = {
         assert!(POINTS >= 2);
         if Self::TERMINALS { POINTS - 2 } else { POINTS }
@@ -84,7 +86,8 @@ impl<const POINTS: usize> ShapeCommon for OpenPolyline<POINTS> {
             return (c.ranges[0][0], c.ranges[last][0]);
         }
 
-        // Anchored on the fixes `peek` and `report` use as turnpoints: each range's first.
+        // The anchors are the fixes that `peek` and `report` use as turnpoints: the first fix of
+        // each range.
         (
             scorer.end(Leg::Entry, c.ranges[0][0]),
             scorer.end(Leg::Exit, c.ranges[last][0]),
@@ -96,8 +99,8 @@ impl<const POINTS: usize> ShapeCommon for OpenPolyline<POINTS> {
         let mut turnpoints = c.positions();
         let (entry, exit) = self.endpoints(scorer, c);
 
-        // The ends are reported as entry and exit, not as turnpoints; the fold below still starts
-        // at `entry` and closes on `exit`.
+        // The report gives the two ends as entry and exit, not as turnpoints. The fold below still
+        // starts at `entry` and ends at `exit`.
         if !Self::TERMINALS {
             turnpoints.remove(0);
             turnpoints.pop();
@@ -107,7 +110,7 @@ impl<const POINTS: usize> ShapeCommon for OpenPolyline<POINTS> {
             (total + Geodesic::distance(&track[prev], &track[i]), i)
         });
 
-        // No constraint to fail on the re-measure.
+        // An open polyline has no constraint that the geodesic measure can break.
         Some(Task {
             distance: total + Geodesic::distance(&track[last], &track[exit]),
             gap: 0.0,

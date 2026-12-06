@@ -1,26 +1,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! IGC fixtures for the rustigc test suites, and the list of which of them the corpus tests sweep.
+//! IGC fixtures for the rustigc test suites, and the list of the fixtures that the corpus tests
+//! use.
 
 use std::path::PathBuf;
 
-/// Corpus root.
+/// Returns the root directory of the corpus.
 pub fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Directory of the real-flight fixtures and their reference pins.
+/// Returns the directory of the real-flight fixtures and their reference pins.
 pub fn real() -> PathBuf {
     dir().join("real")
 }
 
-/// The file stem a fixture's identifier names: `problem_small_gap` is `problem-small-gap.igc`.
+/// Returns the file stem of a fixture identifier.
+///
+/// ```
+/// assert_eq!(rustigc_test_data::stem_of("problem_small_gap"), "problem-small-gap");
+/// ```
 pub fn stem_of(name: &str) -> String {
     name.replace('_', "-")
 }
 
-/// The fixtures every corpus sweep covers, applied to a caller-supplied macro taking one
-/// identifier.
+/// Calls the given macro once for each fixture of the corpus tests, with the fixture identifier as
+/// its argument.
 #[macro_export]
 macro_rules! for_each_fixture {
     ($test:ident) => {

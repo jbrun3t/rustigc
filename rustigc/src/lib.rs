@@ -4,8 +4,8 @@
 //!
 //! # Parsing
 //!
-//! [`Log`] is the entry point: it decodes an IGC file into flight metadata and a track of
-//! [`Fix`]es, dropping the fixes that are invalid or out of order.
+//! [`Log`] is the entry point. It decodes an IGC file into flight metadata and a track of
+//! [`Fix`]es. It drops the fixes that are invalid or out of order.
 //!
 //! ```
 //! use rustigc::Log;
@@ -24,15 +24,15 @@
 //! # Ok::<(), rustigc::DecodeError>(())
 //! ```
 //!
-//! [`RawLog`] is the record-level view. It borrows from the input, keeps every record including
-//! the ones [`Log`] discards, prints back valid IGC, and converts into a [`Log`].
+//! [`RawLog`] gives the file record by record. It borrows from the input and keeps each record,
+//! including those that [`Log`] drops. It prints back as IGC and converts into a [`Log`].
 //!
 //! # Scoring
 //!
-//! Scoring works on a fix window: [`Log::flights`] cuts a track into [`Flight`] sections and
-//! [`Flight::longest`] picks one. [`Log::score`] scores that window against a [`Ruleset`] and
-//! reports the best rule as a [`ScoringResult`]. [`Ruleset::preset`] reads an embedded one,
-//! [`Ruleset::from_json`] a caller's.
+//! Scoring works on a window of fixes. [`Log::flights`] splits a track into [`Flight`] sections,
+//! and [`Flight::longest`] selects one. [`Log::score`] scores that window against a [`Ruleset`] and
+//! returns the result of the best rule as a [`ScoringResult`]. [`Ruleset::preset`] reads an
+//! embedded ruleset. [`Ruleset::from_json`] reads one from the caller.
 //!
 //! ```no_run
 //! use rustigc::{Flight, Log, Ruleset};
@@ -48,8 +48,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! [`Scorer`] needs no [`Log`]: it reads coordinates through [`PointCoords`], so a table of bare
-//! `[latitude, longitude]` pairs scores too.
+//! A [`Scorer`] does not need a [`Log`]. It reads coordinates through [`PointCoords`], so it also
+//! scores a table of `[latitude, longitude]` pairs.
 //!
 //! ```
 //! use rustigc::{Ruleset, Scorer};
@@ -66,7 +66,7 @@
 //!
 //! # Feature flags
 //!
-//! - `geojson`: drawing, through `Log::describe` and `Log::export`. See `GeoJson`.
+//! - `geojson`: drawing, with `Log::describe` and `Log::export`. See `GeoJson`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 

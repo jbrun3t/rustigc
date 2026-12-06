@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-"""The parsed IGC log and everything derived from it."""
+"""Parsed IGC log and the data computed from it."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ from .ruleset import Ruleset
 from .score import Score
 from .track import Track
 
-# `Log.datetime` shadows the stdlib name inside the class body, so annotations there need this.
+# `Log.datetime` hides the stdlib name in the class body, so the annotations there use this alias.
 _DateTime = datetime
 
 _TIMEZONE_FINDER = None
 
 
 def _finder():
-    """The `timezonefinder` instance, built on first use and kept."""
+    """Return the `timezonefinder` instance. It is created on first use and kept."""
     global _TIMEZONE_FINDER
 
     if _TIMEZONE_FINDER is None:
@@ -38,12 +38,12 @@ def _finder():
 
 
 def _json(item) -> str | None:
-    """A layer's scalars as JSON, for the Rust export to read back."""
+    """Return the scalars of a layer as JSON, for the Rust export to read."""
     return None if item is None else json.dumps(item._data)
 
 
 def _window(bounds: tuple[int, int] | tuple[Fix, Fix]) -> tuple[int, int]:
-    """Fix indices of a scoring window, given as indices or as fixes."""
+    """Return the fix indices of a scoring window that is given as indices or as fixes."""
     start, stop = bounds
 
     if isinstance(start, Fix) and isinstance(stop, Fix):
@@ -57,29 +57,29 @@ def _window(bounds: tuple[int, int] | tuple[Fix, Fix]) -> tuple[int, int]:
 
 
 class Log:
-    """A parsed IGC file. It never changes; the track is copied out of Rust on first access."""
+    """Parsed IGC file. It does not change. The track is copied from Rust on first access."""
 
     def __init__(self, log: rib.RustLog):
-        """Wrap an already-parsed log. Prefer `from_file` or `from_bytes`."""
+        """Wrap a parsed log. Prefer `from_file` or `from_bytes`."""
         self._log = log
         self._track: Track | None = None
 
     def with_track(self, track: numpy.ndarray) -> Log:
-        """A new log over `track`, carrying everything else this one holds.
+        """Return a new log with `track` as its track and all the other data of this log.
 
-        The track is read-only, so editing means working on a copy:
+        The track is read-only, so edit a copy:
 
             edited = log.track._data.copy()
             edited["baro_altitude"] += 10
             log = log.with_track(edited)
 
         Args:
-            track: A `FIX_DTYPE` structured array, timestamps strictly increasing.
+            track: A `FIX_DTYPE` structured array with strictly increasing timestamps.
 
         Raises:
             TypeError: `track` is not a `FIX_DTYPE` array.
-            ValueError: Its length is not a whole number of fixes, or its timestamps do not
-                strictly increase.
+            ValueError: The length is not a whole number of fixes, or the timestamps are not
+                strictly increasing.
         """
         if track.dtype != FIX_DTYPE:
             raise TypeError(f"track must be a {FIX_DTYPE} array, got {track.dtype}")
@@ -88,10 +88,10 @@ class Log:
 
     @classmethod
     def from_bytes(cls, content: bytes) -> Log:
-        """Parse an IGC file held in memory.
+        """Parse an IGC file from memory.
 
         Args:
-            content: The file, as bytes.
+            content: The content of the file, as bytes.
 
         Raises:
             ValueError: The bytes are not usable IGC.
@@ -103,15 +103,15 @@ class Log:
         """Parse the IGC file at `path`.
 
         Raises:
-            OSError: The file could not be read.
-            ValueError: Its content is not usable IGC.
+            OSError: The file cannot be read.
+            ValueError: The content is not usable IGC.
         """
         with open(path, "rb") as f:
             return cls.from_bytes(f.read())
 
     @property
     def track(self) -> Track:
-        """The position fixes, copied once on first access then cached."""
+        """Position fixes. They are copied on first access, then kept."""
         if self._track is None:
             self._track = Track(self._log.track_bytes)
         return self._track
@@ -130,11 +130,11 @@ class Log:
 
     @property
     def datetime(self) -> _DateTime | None:
-        """Instant this log's fix timestamps count from, as an aware datetime.
+        """Instant from which the fix timestamps of this log count, as an aware datetime.
 
-        UTC midnight of the flight's date, read in the zone the track starts in. West of
-        Greenwich that puts its own local date on the day before the flight's. `datetime_at`
-        dates a fix from it. None without a usable `HFDTE` header.
+        It is UTC midnight of the flight date, expressed in the zone where the track starts. West
+        of Greenwich, its local date is therefore the day before the flight date. Use
+        `datetime_at` to get the time of a fix. None if there is no usable `HFDTE` header.
         """
         origin = self._log.datetime()
         if origin is None:
@@ -146,9 +146,9 @@ class Log:
         return stamped.astimezone(zone) if zone else stamped
 
     def _zone(self) -> tzinfo | None:
-        """Zone the track starts in, falling back to the offset the log declares.
+        """Return the zone where the track starts, or the offset that the log declares.
 
-        None leaves the origin in UTC.
+        Return None to keep the origin in UTC.
         """
         track = self.track
         if len(track) > 0:
@@ -166,13 +166,16 @@ class Log:
         return timezone(timedelta(hours=tzn)) if tzn is not None else None
 
     def datetime_at(self, timestamp: int) -> _DateTime | None:
-        """When the fix carrying `timestamp` was recorded, as an aware datetime.
+        """Return the time when the fix with `timestamp` was recorded, as an aware datetime.
+
+        Do not add the milliseconds to `datetime` yourself. Python adds on the wall clock, and
+        the result is wrong by one hour across a daylight saving change.
 
         Args:
             timestamp: A `Fix.timestamp`, in milliseconds.
 
         Returns:
-            None when `datetime` is None.
+            None if `datetime` is None.
         """
         origin = self.datetime
         if origin is None:
@@ -185,31 +188,30 @@ class Log:
     def flights(self) -> Flights:
         """Detect the flight sections in the track.
 
-        Each call detects again; hold the result to reuse it.
+        Each call runs the detection again. Keep the result to use it more than once.
 
         Returns:
-            A `Flights` list, empty when nothing was detected.
+            A `Flights` list, empty if no flight was detected.
         """
         return Flights(Flight(self.track, data) for data in json.loads(self._log.flights()))
 
     def score(
         self, ruleset: Ruleset, window: tuple[int, int] | tuple[Fix, Fix] | None = None
     ) -> Score | None:
-        """Score a window of the track against every rule of a ruleset, reporting the best.
+        """Score a window of the track against each rule of a ruleset and return the best result.
 
         Args:
             ruleset: The rules to score against.
             window: The fixes to score, as a `(start, stop)` pair of indices or of `Fix`
-                objects. Defaults to the longest detected flight.
+                objects. The default is the longest detected flight.
 
         Returns:
-            The best `Score`, or None when no rule scores.
+            The best `Score`, or None if no rule scores.
 
         Raises:
             TypeError: One bound of `window` is a `Fix` and the other is not.
-            ValueError: The window is not one this track holds — including a default window
-                with no flight to take it from — or a `Fix` bound does not know its position in
-                a track.
+            ValueError: The window is not in this track, no window is given and no flight is
+                detected, or a `Fix` bound has no position in a track.
         """
         if window is None:
             flight = self.flights().longest
@@ -225,35 +227,36 @@ class Log:
         return Score(self.track, json.loads(scored))
 
     def describe(self, ruleset: Ruleset) -> str:
-        """GeoJSON of the track, its longest detected flight and that flight's score.
+        """Return the GeoJSON of the track, its longest detected flight and the score of the flight.
 
-        A flight that scores nothing leaves the track and the flight.
+        If the flight scores nothing, the result has only the track and the flight.
 
-        Use `export` when the flight and score are already at hand.
+        Use `export` if you already have the flight and the score.
         """
         return self._log.describe(ruleset._ruleset)
 
     def export(
         self, flight: Flight | None = None, score: Score | None = None, track: bool = True
     ) -> str:
-        """This log, `flight` and `score`, as a GeoJSON string.
+        """Return this log, `flight` and `score` as a GeoJSON string.
 
         Args:
             flight: A detected section to draw, or None.
             score: A scored task to draw, or None.
-            track: Whether to include the flown line.
+            track: If True, include the flown line.
 
         Returns:
-            One GeoJSON FeatureCollection. Every feature declares a `role` — `track`, `marker`,
-            `leg`, `closing`, `score` or `metadata`.
+            One GeoJSON FeatureCollection. Each feature has a `role`: `track`, `marker`, `leg`,
+            `closing`, `score` or `metadata`.
 
         Raises:
-            ValueError: A layer is not the kind its slot draws, with the field it is missing, or
-                holds a fix index past the end of the track.
-            TypeError: A layer is another object with data, such as a `Fix`.
+            ValueError: A layer is not of the type that its argument draws (the message gives
+                the missing field), or it uses a fix index that is not in the track.
+            TypeError: A layer is a different object with data, such as a `Fix`.
 
-        Indices are not checked against the track the layers came from: a layer from another log,
-        such as one `with_track` returned, draws at its indices in this one.
+        The indices are not checked against the track that the layers come from. A layer from a
+        different log, for example one that `with_track` returned, is drawn at its indices in
+        this log.
         """
         return self._log.export(_json(flight), _json(score), track)
 

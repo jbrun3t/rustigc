@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! The geometries a flight is scored over. A rule names one and scores the distance and gap it
-//! measures.
+//! Geometries that score a flight. A rule names one geometry and scores the distance and the gap
+//! that the geometry measures.
+//!
+//! [`Shape`] is the trait that the search uses. It is the sum of three traits, so that all circuits
+//! share one [`ShapeCommon`] and each has its own [`ShapeBound`] and [`ShapePeek`].
+//!
+//! A ruleset can use a geometry only if its type is in the `shapes!` list of [`table`].
 
 mod circuit;
 mod common;
@@ -21,82 +26,105 @@ use crate::score::engine::Candidate;
 use crate::utils::geometry::{SPoint, Vertices};
 use common::TransitionMatrix;
 
+/// Upper bound of a candidate.
 pub trait ShapeBound: Debug {
-    /// Upper bound of the distance any flight through `c`'s ranges reaches. On the hot path.
+    /// Returns an upper bound of the FCC distance of the flight paths through the ranges of `c`.
+    ///
+    /// The search is correct only if no path through `c` is longer than this value. Hot path.
     fn bound(&self, scorer: &Scorer, c: &Candidate) -> f64;
 }
 
+/// Distance of one real path of a candidate.
 pub trait ShapePeek: Debug {
-    /// FCC distance through one real fix of each range, or 0 when that path breaks the shape's
-    /// constraints. A score some flight reaches, so it raises the search floor. On the hot path.
+    /// Returns the FCC distance through one fix of each range of `c`, or 0 if that path breaks the
+    /// constraints of the shape.
+    ///
+    /// A real flight path has this distance, so the search raises its floor with it. Hot path.
     fn peek(&self, scorer: &Scorer, c: &Candidate) -> f64;
 }
 
-/// The task a leaf flies, measured on the geodesic, with its turnpoints and ends as track indices.
+/// Task of a leaf, measured on the geodesic. Each fix is an index into the window of the
+/// [`Scorer`].
 #[derive(Debug)]
 pub struct Task {
+    /// Geodesic distance of the task in meters, before the penalty.
     pub distance: f64,
+    /// Geodesic distance between `entry` and `exit` of a circuit, in meters. 0 for an open shape.
     pub gap: f64,
+    /// Fix where the task starts.
     pub entry: usize,
+    /// Turnpoints, in flight order.
     pub turnpoints: Vec<usize>,
+    /// Fix where the task ends.
     pub exit: usize,
+    /// `true` if the shape has a closing leg.
     pub circuit: bool,
 }
 
+/// Ends, gap and report of a shape.
 pub trait ShapeCommon: Debug {
-    /// Entry and exit fixes: a circuit's closing pair, an open polyline's furthest points, or
-    /// the first fix of its first and last ranges when it searches its ends. On the hot path.
+    /// Returns the entry and exit fixes of `c`:
+    ///
+    /// - circuit: the closing pair;
+    /// - open polyline that looks up its ends: the furthest fixes from the first and the last
+    ///   turnpoint;
+    /// - open polyline that searches its ends: the first fix of the first and of the last range.
+    ///
+    /// Hot path.
     fn endpoints(&self, scorer: &Scorer, c: &Candidate) -> (usize, usize);
-    /// Closing leg of a circuit, as a geodesic distance. 0 for an open shape, and while a circuit's
-    /// first and last ranges overlap. On the hot path.
+    /// Returns the closing leg of a circuit, as a geodesic distance.
+    ///
+    /// Returns 0 for an open shape, and for a circuit while its first and last ranges overlap. Hot
+    /// path.
     fn gap(&self, scorer: &Scorer, c: &Candidate) -> f64;
-    /// The task leaf `c` flies, measured on the geodesic; `None` when it breaks the shape's
-    /// constraints. Called on every leaf the search scores.
+    /// Returns the task of the leaf `c`, measured on the geodesic. Returns `None` if the task
+    /// breaks the constraints of the shape.
+    ///
+    /// The search calls it on each leaf that it scores.
     fn report(&self, scorer: &Scorer, c: &Candidate) -> Option<Task>;
 }
 
-/// A geometry the search can bound, peek and report. `Sync` for the static [`table::SHAPES`].
+/// Geometry that the search can bound, peek and report. `Sync` is necessary for the static
+/// [`table::SHAPES`].
 pub trait Shape: ShapeCommon + ShapePeek + ShapeBound + Sync {}
 impl<T: ShapeCommon + ShapePeek + ShapeBound + Sync> Shape for T {}
 
-/// A geometry as a ruleset names it: the parameters that pick one monomorphisation.
+/// Name of a geometry in a ruleset: the parameters that select one entry of [`table::SHAPES`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ShapeSpec {
-    /// Points of the polyline, the two ends included.
-    OpenPolyline {
-        points: usize,
-    },
-    ClosedCircuit {
-        turnpoints: usize,
-    },
-    /// `min_side` is the shortest leg's share of the total in per mille, so 280 is the FAI 28 %.
-    BalancedCircuit {
-        turnpoints: usize,
-        min_side: u32,
-    },
+    /// Open polyline. `points` includes the two ends.
+    OpenPolyline { points: usize },
+    /// Closed circuit through `turnpoints` turnpoints.
+    ClosedCircuit { turnpoints: usize },
+    /// Closed circuit with a minimum leg ratio. `min_side` is the share of the shortest leg in the
+    /// total, in per mille: 280 is the 28 % of the FAI triangle.
+    BalancedCircuit { turnpoints: usize, min_side: u32 },
 }
 
-/// A concrete geometry, e.g. `ClosedCircuit<3>`, listed in [`table::SHAPES`].
+/// Concrete geometry, for example `ClosedCircuit<3>`. [`table::SHAPES`] lists them.
 ///
-/// `CARDINALITY` asserts the geometry's minimum size; that assert fails `cargo build` but not
-/// `cargo check`.
+/// `CARDINALITY` asserts the minimum size of the geometry. `cargo build` reports a failed assert,
+/// `cargo check` does not.
 pub trait ShapeKind: Shape + Sized + 'static {
-    /// Number of fix ranges the search branches on.
+    /// Number of ranges that the search splits.
     const CARDINALITY: usize;
 
-    /// Whether the geometry has a closing leg.
+    /// `true` if the geometry has a closing leg.
     const CLOSES: bool;
 
-    /// How a ruleset names this geometry.
+    /// Name of this geometry in a ruleset.
     const SPEC: ShapeSpec;
 
-    /// The geometry's single, stateless instance; a `const` so a `static` can hold it.
+    /// The one instance of the geometry, which has no state. It is a `const` so that a `static` can
+    /// hold it.
     const NEW: Self;
 }
 
-/// The legs of a shape, one matrix each. At most 4.
+/// Leg matrices of a shape, one per leg. 4 fit without a heap allocation, which is sufficient for
+/// each shape of the table.
 pub type Transitions = SmallVec<[TransitionMatrix; 4]>;
 
-/// One turnpoint box's vertices per turnpoint, in order. At most 4 turnpoints.
+/// Vertices of the turnpoint boxes, one entry per turnpoint, in flight order. 4 fit without a heap
+/// allocation, which is sufficient for each shape of the table.
 pub type Path = SmallVec<[Vertices<SPoint>; 4]>;

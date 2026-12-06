@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Parsers shared by the record types.
+//! Parsers that the record types share.
 
 use winnow::combinator::{eof, not, peek, repeat};
 use winnow::error::Result as PResult;
@@ -19,14 +19,15 @@ pub fn trailing_space_cr(input: &mut &[u8]) -> PResult<()> {
         .parse_next(input)
 }
 
-/// A line ending: trailing spaces and `\r`, then `\n` or the end of input, which is not consumed.
+/// Parses a line end: trailing spaces and `\r`, then `\n` or the end of input. The end of input is
+/// not consumed.
 pub fn robust_ending_eof<'a>(input: &mut &'a [u8]) -> PResult<&'a [u8]> {
     (trailing_space_cr, alt(("\n".as_bytes(), peek(eof))))
         .map(|(_, ending)| ending)
         .parse_next(input)
 }
 
-/// Everything up to the line ending.
+/// Takes all the bytes up to the line end.
 pub fn till_robust_ending<'a>(input: &mut &'a [u8]) -> PResult<&'a [u8]> {
     repeat(0.., (not(robust_ending_eof), any))
         .with_taken()
@@ -34,7 +35,7 @@ pub fn till_robust_ending<'a>(input: &mut &'a [u8]) -> PResult<&'a [u8]> {
         .parse_next(input)
 }
 
-/// Exactly `n` decimal digits, as a number.
+/// Returns a parser for a number written on exactly `n` bytes. A leading sign counts as one byte.
 pub fn n_digits<'a, T, E>(n: usize) -> impl Parser<&'a [u8], T, E>
 where
     T: num_traits::PrimInt + num_traits::FromPrimitive,
@@ -43,12 +44,12 @@ where
     take(n).verify_map(|bytes: &[u8]| btoi::btoi(bytes).ok())
 }
 
-/// Exactly `n` ASCII alphanumerics.
+/// Returns a parser for exactly `n` ASCII alphanumeric characters.
 pub fn n_alphanum<'a>(n: usize) -> impl Fn(&mut &'a [u8]) -> PResult<&'a [u8]> {
     move |input: &mut &[u8]| take_while(n..=n, AsChar::is_alphanum).parse_next(input)
 }
 
-/// `HHMMSS` as milliseconds since midnight.
+/// Parses `HHMMSS` into milliseconds from midnight.
 pub fn ts_to_ms(input: &mut &[u8]) -> PResult<u32> {
     (
         n_digits(2).verify(|&h| h < 24),
@@ -59,7 +60,7 @@ pub fn ts_to_ms(input: &mut &[u8]) -> PResult<u32> {
         .parse_next(input)
 }
 
-/// `DDMMYY` as `(year, month, day)`, the year in 2000–2099.
+/// Parses `DDMMYY` into `(year, month, day)`. The year is in 2000–2099.
 pub fn date_to_ymd(input: &mut &[u8]) -> PResult<(i16, i8, i8)> {
     (
         n_digits(2).verify(|&d| (1..=31).contains(&d)),
@@ -70,7 +71,7 @@ pub fn date_to_ymd(input: &mut &[u8]) -> PResult<(i16, i8, i8)> {
         .parse_next(input)
 }
 
-/// Milliseconds as `HHMMSS`, wrapped to one day.
+/// Formats milliseconds as `HHMMSS`. The value wraps at one day.
 pub fn ts_to_igc(input: u32) -> String {
     let input = (input / 1000) % (24 * 60 * 60);
     let (h, rem) = (input / 3600, input % 3600);
@@ -78,8 +79,8 @@ pub fn ts_to_igc(input: u32) -> String {
     format!("{:02}{:02}{:02}", h, m, s)
 }
 
-/// An angle `(D)DDMMmmm`, in thousandths of a minute: two degree digits below 90 for a latitude,
-/// three below 180 for a longitude.
+/// Returns a parser for an angle `(D)DDMMmmm`, in thousandths of a minute. A latitude has two
+/// degree digits and is below 90. A longitude has three and is below 180.
 fn latlon(islat: bool) -> impl Fn(&mut &[u8]) -> PResult<u32> {
     move |input: &mut &[u8]| {
         (
@@ -92,13 +93,13 @@ fn latlon(islat: bool) -> impl Fn(&mut &[u8]) -> PResult<u32> {
     }
 }
 
-/// Thousandths of a minute as `(degrees, thousandths of a minute)`.
+/// Splits thousandths of a minute into `(degrees, thousandths of a minute)`.
 fn latlon_to_igc(input: u32) -> (u32, u32) {
     let (d, mm) = (input / 60000, input % 60000);
     (d, mm)
 }
 
-/// `DDMMmmm` then `N`/`S` (or `+`/`-`), in signed thousandths of a minute.
+/// Parses `DDMMmmm` then `N`/`S` (or `+`/`-`) into signed thousandths of a minute.
 pub fn latitude(input: &mut &[u8]) -> PResult<i32> {
     (
         latlon(true),
@@ -113,14 +114,14 @@ pub fn latitude(input: &mut &[u8]) -> PResult<i32> {
         .parse_next(input)
 }
 
-/// Degrees as `DDMMmmmN` or `DDMMmmmS`.
+/// Formats degrees as `DDMMmmmN` or `DDMMmmmS`.
 pub fn latitude_to_igc(input: f64) -> String {
     let lat: u32 = (input.abs() * 60000.0).round() as u32;
     let (d, mm) = latlon_to_igc(lat);
     format!("{:02}{:05}{}", d, mm, if input < 0.0 { 'S' } else { 'N' })
 }
 
-/// `DDDMMmmm` then `E`/`W` (or `+`/`-`), in signed thousandths of a minute.
+/// Parses `DDDMMmmm` then `E`/`W` (or `+`/`-`) into signed thousandths of a minute.
 pub fn longitude(input: &mut &[u8]) -> PResult<i32> {
     (
         latlon(false),
@@ -135,7 +136,7 @@ pub fn longitude(input: &mut &[u8]) -> PResult<i32> {
         .parse_next(input)
 }
 
-/// Degrees as `DDDMMmmmE` or `DDDMMmmmW`.
+/// Formats degrees as `DDDMMmmmE` or `DDDMMmmmW`.
 pub fn longitude_to_igc(input: f64) -> String {
     let lon: u32 = (input.abs() * 60000.0).round() as u32;
     let (d, mm) = latlon_to_igc(lon);

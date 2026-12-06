@@ -26,14 +26,23 @@ const FORBIDDEN: f32 = -1e4;
 /// The header of the file.
 #[derive(Deserialize)]
 struct Header {
+    /// Version of the layout. It must be [`VERSION`].
     version: u32,
+    /// Name of the architecture. It must be `tcn-qg`.
     arch: String,
+    /// Number of input channels at each fix. It must be [`N_IN`].
     inputs: usize,
+    /// Number of channels of the network.
     channels: usize,
+    /// Number of groups of a block. It must divide `channels`.
     groups: usize,
+    /// Number of taps of a block. It must be odd.
     kernel: usize,
+    /// Number of blocks.
     levels: u32,
+    /// Names of the states: 256 at most. The first must be `ground`.
     states: Vec<String>,
+    /// Forbidden steps, each as the indices of the states `(from, to)`.
     forbidden: Vec<(usize, usize)>,
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! What every circuit shares: the closing search, the circuit DP and the report.
+//! Code that all circuits share: the closing search, the circuit DP and the report.
 
 use crate::utils::geometry::{Geodesic, PointDistance};
 use crate::utils::iter::pairs;
@@ -11,13 +11,19 @@ use super::common::dynamic_search;
 
 use std::fmt::Debug;
 
-/// Best circuit through one vertex of each turnpoint box, `pick` choosing longest or shortest.
+/// Finds the best circuit through one vertex of each turnpoint box. `pick` is `f64::max` for the
+/// longest circuit, `f64::min` for the shortest.
+///
+/// `transitions` must come from [`transition_matrices`] with `circuit` set, and must hold two legs
+/// or more.
+///
+/// [`transition_matrices`]: super::common::transition_matrices
 pub fn circuit_dynamic_search<F>(transitions: &[TransitionMatrix], pick: &F) -> f64
 where
     F: Fn(f64, f64) -> f64,
 {
-    // The closing leg depends on where the circuit started, so this runs one DP per vertex of
-    // TP1: the legs TP(1 -> 2) and TP(n -> 1) are that run's entry and exit costs.
+    // The closing leg depends on the start vertex, so there is one DP per vertex of TP1. The legs
+    // TP(1 -> 2) and TP(n -> 1) are the entry and exit costs of that DP.
     match transitions {
         [entry, tr @ .., exit] => {
             debug_assert_eq!(entry.rows().len(), exit.rows().len());
@@ -28,36 +34,44 @@ where
                 .fold(f64::NAN, pick)
         }
         _ => {
-            // `CARDINALITY` asserts at least 2 turnpoints, which wrap to two legs.
+            // `CARDINALITY` asserts 2 turnpoints or more, and 2 turnpoints give two legs.
             unreachable!("a circuit needs at least 2 turnpoints");
         }
     }
 }
 
-/// A loop through its turnpoints, closed back to the first.
+/// Loop through turnpoints, closed back to the first one.
+///
+/// A type that implements `Circuit` gets [`ShapeCommon`] from the blanket implementation in this
+/// module.
 pub trait Circuit {
-    /// Turnpoints the loop is defined on.
+    /// Number of turnpoints of the loop.
     const TURNPOINTS: usize;
 
-    /// [`ShapeKind::CARDINALITY`](super::ShapeKind::CARDINALITY) for a circuit, asserting at least
-    /// 2 turnpoints. Every circuit shape forwards it.
+    /// Value of [`ShapeKind::CARDINALITY`](super::ShapeKind::CARDINALITY) for a circuit. It asserts
+    /// 2 turnpoints or more.
+    ///
+    /// Each circuit shape must forward it. If not, the assert does not run.
     const CARDINALITY: usize = {
         assert!(Self::TURNPOINTS >= 2);
         Self::TURNPOINTS
     };
 
-    /// Whether the geodesic legs of a task satisfy the circuit's own constraints.
+    /// Returns `true` if the geodesic legs of a task meet the constraints of this circuit. The
+    /// default accepts all tasks.
     fn valid(&self, _legs: &[f64]) -> bool {
         true
     }
 
-    /// Closing pair `(entry, exit, gap)`: the closest fixes up to the end of the first range and
-    /// from the start of the last. `(0, last, 0)` while those ranges overlap.
+    /// Returns the closing pair as `(entry, exit, gap)`.
+    ///
+    /// The pair is the two closest fixes, one at or before the end of the first range and one at or
+    /// after the start of the last range. Returns `(0, last, 0)` while those ranges overlap.
     fn closing(&self, scorer: &Scorer, c: &Candidate) -> (usize, usize, f64) {
         if c.first_last_overlap() {
             (0, scorer.track.len() - 1, 0.0)
         } else {
-            // The entry and exit may still fall inside the first and last turnpoint ranges.
+            // The entry and the exit can be in the first and the last turnpoint range.
             scorer.closing(c.ranges[0][1], c.ranges[c.ranges.len() - 1][0])
         }
     }

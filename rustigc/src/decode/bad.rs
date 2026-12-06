@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Catch-all parser for lines no other parser accepts.
+//! Parser for the lines that no other parser accepts.
 
 use log::warn;
 use winnow::combinator::{alt, eof, not, repeat};
@@ -10,7 +10,7 @@ use winnow::token::{any, take_while};
 
 use super::Record;
 
-/// Consumes one line, or an unterminated last line, as [`Record::Bad`] and logs it.
+/// Consumes one line, or a last line with no line end, as a [`Record::Bad`], and logs it.
 pub fn bad_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     alt((
         (take_while(0.., |c| c != b'\n'), "\n".as_bytes()).void(),

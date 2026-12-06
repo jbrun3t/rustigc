@@ -37,7 +37,7 @@ fn main() -> io::Result<()> {
     if !args.quiet
         && let Err(e) = write_output(&log)
     {
-        // `head`, `less` and the like close the pipe early.
+        // `head`, `less` and similar programs close the pipe early.
         if e.kind() != io::ErrorKind::BrokenPipe {
             return Err(e);
         }
@@ -46,6 +46,7 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+/// Writes `log` to stdout as indented JSON.
 fn write_output(log: &Log) -> io::Result<()> {
     let mut stdout = io::stdout();
     serde_json::to_writer_pretty(&mut stdout, log)?;

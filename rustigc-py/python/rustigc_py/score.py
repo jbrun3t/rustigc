@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-"""The result of scoring a flight."""
+"""Result of the scoring of a flight."""
 
 from typing import TYPE_CHECKING
 
@@ -10,11 +10,11 @@ if TYPE_CHECKING:
 
 
 class Score:
-    """The best result of a ruleset over one window.
+    """Best result of a ruleset on one window.
 
-    Obtained from `Log.score` or `Scorer.score`, and drawable by `Log.export`. `takeoff`,
-    `entry`, `turnpoints`, `exit` and `landing` are `Fix` objects from `Log.score`, plain indices
-    from `Scorer.score`.
+    `Log.score` and `Scorer.score` return it, and `Log.export` can draw it. `takeoff`, `entry`,
+    `turnpoints`, `exit` and `landing` are `Fix` objects from `Log.score`, and plain indices from
+    `Scorer.score`.
     """
 
     def __init__(self, positions: "Track | range", data: dict):
@@ -22,13 +22,16 @@ class Score:
         self._data = data
 
     def __getattr__(self, name):
-        """Scalars of the result.
+        """Return a scalar of the result.
 
-        `description` names the winning variant and `score` is its points. `distance_km` and
-        `distance_m` are the scored distance, net of `penalty`, the kilometers the gap took off.
-        `gap_m` is a circuit's closing leg and `threshold_m` the largest gap the variant closes,
-        in meters. `multiplier` is the rate it scored at, and `circuit` whether the task closes
-        on itself.
+        - `description`: name of the variant that scored.
+        - `score`: points of that variant.
+        - `distance_km`, `distance_m`: scored distance, after the penalty.
+        - `penalty`: distance that the gap removed, in kilometers.
+        - `gap_m`: closing leg of a circuit, in meters.
+        - `threshold_m`: largest gap that the variant accepts, in meters.
+        - `multiplier`: multiplier of the variant.
+        - `circuit`: True if the task is a circuit.
         """
         try:
             return self._data[name]
@@ -42,17 +45,17 @@ class Score:
 
     @property
     def entry(self) -> "Fix | int":
-        """First fix of the scored task."""
+        """Fix where the scored task starts."""
         return self._positions[self._data["entry"]]
 
     @property
     def turnpoints(self) -> list["Fix | int"]:
-        """Turnpoints of the task, in order."""
+        """Turnpoints of the task, in flight order."""
         return [self._positions[i] for i in self._data["turnpoints"]]
 
     @property
     def exit(self) -> "Fix | int":
-        """Last fix of the scored task."""
+        """Fix where the scored task ends."""
         return self._positions[self._data["exit"]]
 
     @property

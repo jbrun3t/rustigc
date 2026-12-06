@@ -6,8 +6,9 @@ use num_traits::Float;
 
 use crate::utils::geometry::{PointCoords, PointNew};
 
-/// Wraps a longitude difference, in [-360, 360], into [-180, 180]. A value outside that range is
-/// wrapped once only, and comes out wrong.
+/// Wraps a longitude difference from [-360, 360] into [-180, 180].
+///
+/// A value outside [-360, 360] is wrapped only once, and the result is wrong.
 pub fn lon_round<T: Float>(lon: T) -> T {
     let full = T::from(360).unwrap();
     let half = T::from(180).unwrap();
@@ -21,18 +22,24 @@ pub fn lon_round<T: Float>(lon: T) -> T {
     }
 }
 
-/// Degrees to meters on a plane tangent at an origin, accurate near it (mapbox cheap-ruler).
+/// Projection from degrees to meters on a plane tangent to the Earth at an origin. It is accurate
+/// only near the origin (mapbox cheap-ruler).
 #[derive(Debug, Copy, Clone, PartialEq, PartialOrd)]
 pub struct CheapProjection<T: Float> {
+    /// Meters per degree of latitude.
     ky: T,
+    /// Meters per degree of longitude, at the latitude of the origin.
     kx: T,
 
+    /// Latitude of the origin.
     lat: T,
+    /// Longitude of the origin.
     lon: T,
 }
 
 impl<T: Float> CheapProjection<T> {
-    /// Projection with its origin at `point`. Its scale depends on the origin's latitude only.
+    /// Creates a projection with its origin at `point`. The scale depends only on the latitude of
+    /// the origin.
     pub fn new<P>(point: &P) -> CheapProjection<T>
     where
         P: PointCoords<T>,
@@ -42,7 +49,7 @@ impl<T: Float> CheapProjection<T> {
         let one = T::one();
         let two = T::from(2).unwrap();
 
-        // Values that define WGS84 ellipsoid model of the Earth
+        // Constants of the WGS84 ellipsoid.
         let re: T = T::from(6378137).unwrap(); // equatorial radius in m
         let fe: T = one / T::from(298.257223563).unwrap(); // flattening
         let e2: T = fe * (two - fe);
@@ -52,7 +59,7 @@ impl<T: Float> CheapProjection<T> {
         let w2 = one / (one - e2 * (one - cos_lat * cos_lat));
         let w = w2.sqrt();
 
-        // multipliers for converting longitude and latitude degrees into distance
+        // Factors from degrees of longitude and latitude to meters.
         let kx = (re * w * cos_lat).to_radians(); // based on normal radius of curvature
         let ky = (re * w * w2 * (one - e2)).to_radians(); // based on meridional radius of curvature
 
@@ -64,7 +71,8 @@ impl<T: Float> CheapProjection<T> {
         }
     }
 
-    /// Projects a (lon, lat) point to metres on the plane centred on this projection's origin.
+    /// Projects a (lon, lat) point to meters on the plane. The origin of the projection is at `(0,
+    /// 0)`.
     pub fn project<P, R>(&self, input: &P) -> R
     where
         P: PointCoords<T>,
@@ -76,8 +84,7 @@ impl<T: Float> CheapProjection<T> {
         )
     }
 
-    /// Inverse of [`CheapProjection::project`], back to (lon, lat) with the longitude wrapped into
-    /// ±180.
+    /// Converts a point of the plane back to (lon, lat). The longitude is wrapped into ±180.
     #[allow(dead_code)]
     pub fn unproject<P, R>(&self, input: &P) -> R
     where
@@ -95,7 +102,8 @@ impl<T: Float> CheapProjection<T> {
 mod tests {
     use super::*;
 
-    // Agrees with `l - round(l / 360) * 360` over every difference of two parsed longitudes.
+    // The result is equal to `l - round(l / 360) * 360` for each difference of two parsed
+    // longitudes.
     #[test]
     fn lon_round_matches_the_rounding_form() {
         let rounding = |l: f64| l - (l / 360.0).round() * 360.0;
@@ -105,7 +113,7 @@ mod tests {
             assert_eq!(lon_round(l), rounding(l), "at {l}");
         }
 
-        // Ties, which the sweep's step may miss
+        // Ties, which the step of the loop can miss.
         for l in [-360., -180., -0., 0., 180., 360.] {
             assert_eq!(lon_round(l), rounding(l), "at {l}");
         }

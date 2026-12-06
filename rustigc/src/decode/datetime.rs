@@ -1,29 +1,60 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Dating a track.
+//! Date of a track.
 //!
-//! A fix timestamp counts milliseconds from UTC midnight of the `HFDTE` date, which is a UTC date
-//! (A2.5.4): west of Greenwich, the local day is the one before. `TZN` is the recorder's declared
-//! offset, which may be wrong when set by hand.
+//! A fix timestamp counts milliseconds from UTC midnight of the `HFDTE` date. That date is a UTC
+//! date (A2.5.4), so west of Greenwich the local day is the day before. `TZN` is the offset that
+//! the recorder declares. It can be wrong when the pilot sets it.
 
 use super::utils::date_to_ymd;
 use crate::Log;
 
-/// Largest plausible offset from UTC, in hours; the spec states no range. Also rejects minutes
-/// written into the hours field.
+/// Largest plausible offset from UTC, in hours. The specification gives no range. The limit also
+/// refuses minutes written in the hours field.
 const TZN_LIMIT: f64 = 14.0;
 
 impl Log {
-    /// UTC midnight of the flight's date, in the form `Date.prototype.toISOString` produces —
-    /// `2022-08-05T00:00:00.000Z`. `None` without a usable `HFDTE` header.
+    /// Returns UTC midnight of the flight date as an ISO 8601 string, in the format of
+    /// `Date.prototype.toISOString`.
+    ///
+    /// Fix timestamps count milliseconds from this instant. The date is a UTC date: west of
+    /// Greenwich, the local day is the day before.
+    ///
+    /// Returns `None` if there is no usable `HFDTE` header.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Log;
+    ///
+    /// let log = Log::new(b"AFLA1BX\nHFDTE150724\n")?;
+    ///
+    /// assert_eq!(log.datetime().as_deref(), Some("2024-07-15T00:00:00.000Z"));
+    /// # Ok::<(), rustigc::DecodeError>(())
+    /// ```
     pub fn datetime(&self) -> Option<String> {
         let (y, m, d) =
             date_to_ymd(&mut self.headers.get("DTE")?.text.as_bytes()).ok()?;
         Some(format!("{y:04}-{m:02}-{d:02}T00:00:00.000Z"))
     }
 
-    /// Offset from UTC to local time in hours, as the `TZN` header declares it. `None` when the
-    /// header is absent or states no plausible offset.
+    /// Returns the offset from UTC to local time in hours, as the `TZN` header declares it.
+    ///
+    /// The offset is a setting of the recorder and can be wrong. A timezone lookup from the
+    /// position of the track is more reliable.
+    ///
+    /// Returns `None` if the header is missing or its value is not a plausible offset.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Log;
+    ///
+    /// let log = Log::new(b"AFLA1BX\nHFDTE150724\nHFTZNTIMEZONE:2\n")?;
+    ///
+    /// assert_eq!(log.tzn(), Some(2.0));
+    /// # Ok::<(), rustigc::DecodeError>(())
+    /// ```
     pub fn tzn(&self) -> Option<f64> {
         let hours: f64 = self.headers.get("TZN")?.text.parse().ok()?;
         (hours.is_finite() && hours.abs() <= TZN_LIMIT).then_some(hours)
@@ -63,7 +94,7 @@ mod tests {
         assert_eq!(tzn("2"), Some(2.0));
         assert_eq!(tzn("-5"), Some(-5.0));
         assert_eq!(tzn("5.75"), Some(5.75));
-        // minutes in the hours field
+        // Minutes in the hours field.
         assert_eq!(tzn("120"), None);
         assert_eq!(tzn("well past noon"), None);
     }

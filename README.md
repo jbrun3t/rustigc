@@ -1,19 +1,12 @@
 # Rustigc
 
 [![CI](https://github.com/jbrun3t/rustigc/actions/workflows/ci.yml/badge.svg)](https://github.com/jbrun3t/rustigc/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/rustigc.svg)](https://crates.io/crates/rustigc)
+[![PyPI](https://img.shields.io/pypi/v/rustigc-py.svg)](https://pypi.org/project/rustigc-py/)
+[![npm](https://img.shields.io/npm/v/rustigc-wasm.svg)](https://www.npmjs.com/package/rustigc-wasm)
 
-An IGC toolbox for aviation sports written in Rust.
-
-## Components
-
-```
-rustigc/
-├── rustigc/             - Core Rust library
-├── rustigc-py/          - Python bindings
-├── rustigc-wasm/        - WebAssembly bindings
-├── rustigc-tools/       - CLI tools
-└── rustigc-test-data/   - Shared IGC test files and their scoring references
-```
+An IGC toolbox for aviation sports, written in Rust. It parses IGC flight recorder files and scores
+cross-country flights, from Rust, Python, JavaScript or the command line.
 
 ## Features
 
@@ -32,13 +25,21 @@ rustigc/
 - ✅ WASM bindings
 - ✅ GeoJSON export
 - ✅ CLI tools
-- 🏗️ Takeoff/landing detection (currently basic - average speed ~15km/h)
-- ⏳ Flight dynamics smoothing
+- 🏗️ Takeoff/landing detection
 - ⏳ Flight phases identification
 
-## Quick Start
+## Packages
 
-### Rust Library
+| Package | Install |
+|---|---|
+| [`rustigc`](rustigc/README.md) | `cargo add rustigc` |
+| [`rustigc-py`](rustigc-py/README.md) | `pip install rustigc-py` |
+| [`rustigc-wasm`](rustigc-wasm/README.md) | `npm install rustigc-wasm` |
+| [`rustigc-tools`](rustigc-tools/README.md) | `cargo install rustigc-tools` |
+
+## Quick start
+
+### Rust
 
 ```rust
 use rustigc::{Flight, Log, Ruleset};
@@ -53,23 +54,18 @@ if let Some(score) = log.score(&Ruleset::preset("xcontest")?, flight.start, flig
 }
 ```
 
-See [rustigc/README.md](rustigc/README.md)
-
 ### Python
 
 ```python
 from rustigc_py import Log, Ruleset
 
-with open("flight.igc", "rb") as f:
-    log = Log.from_bytes(f.read())
+log = Log.from_file("flight.igc")
 print(f"Pilot: {log.pilot_name}")
 
 score = log.score(Ruleset.preset("xcontest"))
 if score:
     print(f"{score.description}: {score.score} points")
 ```
-
-See [rustigc-py/README.md](rustigc-py/README.md)
 
 ### TypeScript
 
@@ -84,50 +80,45 @@ const score = log.score(Ruleset.preset("xcontest"));
 if (score) console.log(`${score.description}: ${score.score} points`);
 ```
 
-See [rustigc-wasm/README.md](rustigc-wasm/README.md), which covers instantiating the wasm first.
+Instantiate the WebAssembly module first. The [rustigc-wasm README](rustigc-wasm/README.md) gives
+the procedure.
 
-### CLI tool
+### Command line
 
-```bash
+```sh
 rustigc-xc-score --ruleset xcontest < flight.igc
 ```
 
-See [rustigc-tools/README.md](rustigc-tools/README.md)
+## Status: Alpha
 
-## Build
+`rustigc` is still very early in its development cycle. It is a pet project that I use to learn
+Rust. I am still exploring what Rust has to offer, so some things in there are probably not done
+correctly or could be better. The public APIs are likely to change.
 
-```bash
-# Build all components
+However, `rustigc` is tested on [more than 130 000 tracklogs](documentation/scoring.md), and it
+handles [many oddities found in real files](documentation/igc-spec-errors.md).
+
+The decoder and the scoring module are robust enough for production. If you have a tracklog that
+does not parse or score correctly, please open an issue and share the tracklog.
+
+## Build from source
+
+```sh
+# All the Rust components
 cargo build --release
-
-# Run tests
 cargo test
 
-# Build Python bindings
+# Python bindings
 cd rustigc-py
 pip install maturin
 maturin develop
 ```
 
-## Status: Alpha
-
-`rustigc` is still very early in its development cycle. It is a pet project I'm using to learn Rust.
-I'm still exploring everything Rust has to offer, so there is a good chance some things in there are
-not done correctly or could be improved. Public APIs are likely to change.
-
-However, `rustigc` is tested on [more than 130 000 tracklogs](documentation/scoring.md),
-[accounting for many oddities found in the real world](documentation/igc-spec-errors.md).
-
-Its decoder and scoring modules are robust enough for production. If you have a tracklog that does
-not parse or score correctly, please open an issue and share the tracklog.
-
-The analysis module, especially takeoff and landing detection, is not on par yet.
-
 ## Credit
 
-The following sources have been extremely helpful in building `rustigc`:
+These sources were extremely helpful to build `rustigc`:
 
-* [Ondřej Palkovský's paper on Paragliding Competition Tracklog Optimization](https://web.archive.org/web/20230320111732/http://www.penguin.cz/~ondrap/algorithm.pdf)
+* [The paper of Ondřej Palkovský on Paragliding Competition Tracklog Optimization](https://web.archive.org/web/20230320111732/http://www.penguin.cz/~ondrap/algorithm.pdf)
 * [igc-xc-score](https://github.com/mmomtchev/igc-xc-score)
 * [Python libigc](https://github.com/surajmandalcell/libigc)
 * [Rust igc_parser](https://github.com/LWEdslev/igc_parser)
@@ -135,8 +126,8 @@ The following sources have been extremely helpful in building `rustigc`:
 
 ## License
 
-* `GPL-2.0-or-later WITH Classpath-exception-2.0` for the library and its bindings
-* `GPL-2.0-or-later` for `rustigc-tools`
+* `GPL-2.0-or-later WITH Classpath-exception-2.0` for the library and its bindings.
+* `GPL-2.0-or-later` for `rustigc-tools`.
 
 The Classpath exception means linking against the library or its bindings — statically or
 dynamically, from Rust, Python, JavaScript, or any other language — does not require your own code

@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
 /**
- * Local wall-clock time for a track, from the offset the log's `TZN` declares, or UTC. There is
- * no zone lookup.
+ * Local time for a track, from the offset that the `TZN` header of the log declares, or UTC.
+ * There is no zone lookup.
  *
  * @module
  */
 
 import type { Log } from "rustigc-wasm";
 
-/** Milliseconds in an hour, the unit `TZN` is declared in. */
+/** Milliseconds in one hour. `TZN` is in hours. */
 const HOUR_MS = 3_600_000;
 
 /**
- * Formats a shifted instant as a UTC wall clock. Built on first use: the first `Intl` formatter
- * loads ICU's data, ~10 ms of node 24 start-up that a caller reading no local time should not pay.
+ * Formatter of a shifted instant as a UTC wall clock. It is created on first use: the first `Intl`
+ * formatter loads the ICU data, which adds about 10 ms to the start of node 24. A caller that
+ * reads no local time must not pay that cost.
  */
 let wallClock: Intl.DateTimeFormat | undefined;
 
+/** Returns the formatter, and creates it on the first call. */
 function wallClockFormat(): Intl.DateTimeFormat {
 	wallClock ??= new Intl.DateTimeFormat("en-GB", {
 		timeZone: "UTC",
@@ -33,13 +35,13 @@ function wallClockFormat(): Intl.DateTimeFormat {
 	return wallClock;
 }
 
-/** A calendar day and a wall clock, `2022-08-05` and `10:09:32`. */
+/** Calendar day and wall clock, for example `2022-08-05` and `10:09:32`. */
 export interface WallClock {
 	date: string;
 	time: string;
 }
 
-/** The instant a track's timestamps count from, read against the offset the log declares. */
+/** Instant from which the timestamps of a track count, with the offset that the log declares. */
 export class LocalTime {
 	readonly #origin: number;
 	readonly #tzn: number | undefined;
@@ -49,14 +51,14 @@ export class LocalTime {
 		this.#tzn = tzn;
 	}
 
-	/** `undefined` when the log has no date. */
+	/** Creates the local time of `log`. Returns `undefined` if the log has no date. */
 	static of(log: Log): LocalTime | undefined {
 		const origin = log.datetime();
 
 		return origin === undefined ? undefined : new LocalTime(Date.parse(origin), log.tzn());
 	}
 
-	/** Wall clock at `timestamp`, a `Fix.timestamp` in milliseconds. */
+	/** Returns the wall clock at `timestamp`, a `Fix.timestamp` in milliseconds. */
 	at(timestamp: number): WallClock {
 		const shifted = new Date(this.#origin + timestamp + (this.#tzn ?? 0) * HOUR_MS);
 		const part: Record<string, string> = {};
@@ -71,7 +73,7 @@ export class LocalTime {
 		};
 	}
 
-	/** How the shift reads, `UTC+1` or `UTC` when the log declares none. */
+	/** Name of the offset: `UTC+1`, or `UTC` if the log declares none. */
 	get zone(): string {
 		return this.#tzn === undefined ? "UTC" : `UTC${this.#tzn >= 0 ? "+" : ""}${this.#tzn}`;
 	}

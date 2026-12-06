@@ -1,29 +1,35 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Every geometry the crate scores with, found by [`ShapeSpec`]. A ruleset reaches a shape only
-//! through this table, so it can name only the monomorphisations listed here.
+//! Table of the geometries that the crate scores, found by [`ShapeSpec`].
+//!
+//! A ruleset gets a shape only from this table, so it can name only the monomorphisations in the
+//! `shapes!` list.
 
 use super::balanced::BalancedCircuit;
 use super::closed::ClosedCircuit;
 use super::polyline::OpenPolyline;
 use super::{Shape, ShapeKind, ShapeSpec};
 
-/// One geometry: how a ruleset names it, its search cardinality, whether it closes, and its
-/// instance.
+/// One geometry of the table. All its fields come from one [`ShapeKind`] type, so they cannot
+/// disagree.
 #[derive(Debug)]
 pub struct ShapeDef {
+    /// Name of the geometry in a ruleset.
     pub spec: ShapeSpec,
+    /// Number of ranges that the search splits.
     pub cardinality: usize,
-    /// Whether the geometry has a closing leg; a variant states a closing exactly when it does.
+    /// `true` if the geometry has a closing leg. A variant has a closing if and only if this is
+    /// `true`.
     pub closes: bool,
+    /// Instance of the geometry.
     pub shape: &'static dyn Shape,
 }
 
-/// Builds [`SHAPES`] from a list of types, each entry's fields from its one type. Evaluating
-/// `CARDINALITY` here fires its assert at build time.
+/// Builds [`SHAPES`] from a list of types. The read of `CARDINALITY` here runs its assert at build
+/// time.
 macro_rules! shapes {
     ($( $ty:ty ),* $(,)?) => {
-        /// Every geometry a ruleset may name.
+        /// Geometries that a ruleset can name.
         pub static SHAPES: &[ShapeDef] = &[
             $(
                 ShapeDef {
@@ -47,7 +53,7 @@ shapes! {
     BalancedCircuit<3, 280>,
 }
 
-/// The geometry `spec` names, `None` for one this build does not carry.
+/// Returns the geometry with the name `spec`, or `None` if this build does not have it.
 pub fn by_spec(spec: ShapeSpec) -> Option<&'static ShapeDef> {
     SHAPES.iter().find(|def| def.spec == spec)
 }
@@ -56,7 +62,7 @@ pub fn by_spec(spec: ShapeSpec) -> Option<&'static ShapeDef> {
 mod tests {
     use super::*;
 
-    /// Two entries answering to one spec would make `by_spec` pick by list order.
+    /// With two entries for one spec, `by_spec` returns the first in list order.
     #[test]
     fn shapes_specs_unique() {
         for (i, def) in SHAPES.iter().enumerate() {
@@ -68,7 +74,7 @@ mod tests {
         }
     }
 
-    /// Every listed geometry is found by its own spec.
+    /// `by_spec` finds each listed geometry by its spec.
     #[test]
     fn shapes_reachable_by_spec() {
         for def in SHAPES {

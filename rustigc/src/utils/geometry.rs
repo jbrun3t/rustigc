@@ -2,9 +2,9 @@
 
 //! Points, metrics and bounding boxes.
 //!
-//! A point is a plain `[T; 2]`, stored `[y, x]`. The metric decides what the coordinates mean:
-//! [`Flat`] reads a Euclidean plane, [`Fcc`] and [`Geodesic`] read `x` as longitude and `y` as
-//! latitude, in degrees.
+//! A point is a `[T; 2]` array, stored as `[y, x]`. The metric gives the meaning of the
+//! coordinates. [`Flat`] reads a Euclidean plane. [`Fcc`] and [`Geodesic`] read `x` as the
+//! longitude and `y` as the latitude, in degrees.
 
 use crate::utils::projector::lon_round;
 use geographiclib_rs::InverseGeodesic;
@@ -13,48 +13,89 @@ use smallvec::{SmallVec, smallvec};
 
 // ============= Traits =============
 
-/// Read access to 2D coordinates.
+/// Read access to the 2D coordinates of a point.
+///
+/// Implement it for your point type to give your points to a [`Scorer`](crate::Scorer). For a
+/// geographic point, `x` is the longitude and `y` is the latitude, in decimal degrees.
+///
+/// A `[T; 2]` array is stored as `[y, x]`: `[latitude, longitude]` for a geographic point.
+///
+/// ```
+/// use rustigc::{PointCoords, Scorer};
+///
+/// struct Waypoint {
+///     lat: f64,
+///     lon: f64,
+/// }
+///
+/// impl PointCoords<f64> for Waypoint {
+///     fn x(&self) -> f64 {
+///         self.lon
+///     }
+///
+///     fn y(&self) -> f64 {
+///         self.lat
+///     }
+/// }
+///
+/// let track = [Waypoint { lat: 45.0, lon: 6.0 }, Waypoint { lat: 45.1, lon: 6.1 }];
+///
+/// assert!(Scorer::from_slice(&track).is_ok());
+/// ```
 pub trait PointCoords<T: Float> {
-    /// X coordinate; longitude for a geographic point.
+    /// Returns the X coordinate: the longitude of a geographic point.
     fn x(&self) -> T;
 
-    /// Y coordinate; latitude for a geographic point.
+    /// Returns the Y coordinate: the latitude of a geographic point.
     fn y(&self) -> T;
 }
 
-/// Write access to 2D coordinates.
+/// Write access to the 2D coordinates of a point.
 pub trait PointSetCoords<T: Float> {
-    /// Sets the X coordinate; longitude for a geographic point.
+    /// Sets the X coordinate: the longitude of a geographic point.
     fn set_x(&mut self, x: T);
 
-    /// Sets the Y coordinate; latitude for a geographic point.
+    /// Sets the Y coordinate: the latitude of a geographic point.
     fn set_y(&mut self, y: T);
 }
 
-/// A distance metric: meters for [`Fcc`] and [`Geodesic`], plane units for [`Flat`].
+/// Distance metric. The unit is meters for [`Fcc`] and [`Geodesic`], and plane units for [`Flat`].
 pub trait PointDistance<T: Float> {
+    /// Returns the distance between `a` and `b`.
     fn distance<U: PointCoords<T>>(a: &U, b: &U) -> T;
 }
 
-/// Bearing from `a` to `b`, in degrees clockwise from north, in [0, 360).
+/// Bearing metric.
 #[allow(dead_code)]
 pub trait PointBearing<T: Float> {
+    /// Returns the bearing from `a` to `b`, in degrees clockwise from north, in [0, 360).
     fn bearing<U: PointCoords<T>>(a: &U, b: &U) -> T;
 }
 
 /// Construction of a 2D point.
+///
+/// ```
+/// use rustigc::{PointCoords, PointNew};
+///
+/// // x is the longitude, y is the latitude. The array is stored as [y, x].
+/// let p: [f64; 2] = PointNew::new(6.0, 45.0);
+///
+/// assert_eq!(p, [45.0, 6.0]);
+/// assert_eq!(p.x(), 6.0);
+/// ```
 pub trait PointNew<T: Float>: PointCoords<T> + Copy {
-    /// The point at `(x, y)`.
+    /// Creates the point at `(x, y)`.
     fn new(x: T, y: T) -> Self;
 }
 
 // ==== Euclidean Math ====
 
-/// Euclidean plane, `y` pointing north.
+/// Euclidean plane, with `y` to the north.
 pub struct Flat;
 
 impl Flat {
-    /// Squared distance, for ranking only: monotone in [`Flat::distance`], without its `sqrt`.
+    /// Returns the squared distance. Use it only to compare distances: it gives the same order as
+    /// [`Flat::distance`], without the `sqrt`.
     pub fn distance_squared<T: Float, U: PointCoords<T>>(a: &U, b: &U) -> T {
         let dx = b.x() - a.x();
         let dy = b.y() - a.y();
@@ -83,14 +124,16 @@ impl<T: Float> PointBearing<T> for Flat {
 
 // ==== Earth Distance using the FCC Simplification ====
 
-/// The FCC flat-earth formula (47 CFR 73.208): fast, within ~7.9 m per 100 km of [`Geodesic`].
+/// FCC flat-earth formula (47 CFR 73.208). It is fast, and within about 7.9 m per 100 km of
+/// [`Geodesic`].
 pub struct Fcc;
 
-/// `cos` of a latitude in radians, **valid only on [-π/2, π/2]**: a 6-term minimax polynomial in
-/// `fm²`. Parsed latitudes stay within ±90°; outside that range it diverges fast.
+/// Returns the cosine of a latitude in radians. **It is valid only on [-π/2, π/2].** Outside that
+/// range the error increases quickly. Parsed latitudes are within ±90°.
 ///
-/// 4.9× faster than libm's `cos`, which pays for an argument reduction this input never needs. Its
-/// 2.2e-10 error adds ~0.8 mm per 100 km to the FCC distance.
+/// The function is a 6-term minimax polynomial in `fm²`. It is 4.9× faster than the `cos` of libm,
+/// which does an argument reduction that this input does not need. Its error of 2.2e-10 adds about
+/// 0.8 mm per 100 km to the FCC distance.
 fn cos_lat<T: Float>(fm: T) -> T {
     let a0 = T::from(0.9999999997806517).unwrap();
     let a1 = T::from(-0.49999999358471703).unwrap();
@@ -118,7 +161,7 @@ impl<T: Float> PointDistance<T> for Fcc {
         let cos4fm = two * cos2fm * cos2fm - one;
         let cos5fm = two * cos2fm * cos3fm - cos_fm;
 
-        // the FCC formula as per 47 CFR 73.208
+        // FCC formula, from 47 CFR 73.208.
         let k1c1 = T::from(111.13209).unwrap();
         let k1c2 = T::from(0.56605).unwrap();
         let k1c3 = T::from(0.00120).unwrap();
@@ -136,7 +179,7 @@ impl<T: Float> PointDistance<T> for Fcc {
 
 // ==== WGS84 Geodesic Math ====
 
-/// Exact distance on the WGS84 ellipsoid, solved iteratively by `geographiclib`.
+/// Exact distance on the WGS84 ellipsoid. `geographiclib` computes it by iteration.
 pub struct Geodesic;
 
 impl PointDistance<f64> for Geodesic {
@@ -149,7 +192,7 @@ impl PointDistance<f64> for Geodesic {
 
 // ============= plain [T; 2] Point =============
 
-// Stored `[y, x]`, so a geographic point reads `[lat, lon]`
+// Stored as `[y, x]`, so a geographic point is `[lat, lon]`.
 
 impl<T: Float> PointCoords<T> for [T; 2] {
     #[inline]
@@ -182,18 +225,18 @@ impl<T: Float> PointNew<T> for [T; 2] {
     }
 }
 
-/// A point, stored `[y, x]`: `[lat, lon]` for a geographic one.
+/// Point, stored as `[y, x]`: `[lat, lon]` for a geographic point.
 pub type TPoint<T> = [T; 2];
 
-/// The `f64` point scoring and flight detection work in.
+/// `f64` point that scoring and flight detection use.
 pub type SPoint = TPoint<f64>;
 
-/// A [`BBox`]'s distinct corners, at most 4, held inline.
+/// Distinct vertices of a [`BBox`]: 4 at most, stored inline.
 pub type Vertices<P> = SmallVec<[P; 4]>;
 
-/// Whether a sequence of points crosses the antimeridian: any consecutive pair more than 180° of
-/// longitude apart.
+/// Test for a crossing of the antimeridian.
 pub trait AntimeridianCheck<T: Float> {
+    /// Returns `true` if two consecutive points are more than 180° of longitude apart.
     fn crosses_antimeridian(&self) -> bool;
 }
 
@@ -205,9 +248,13 @@ impl<T: Float, P: PointCoords<T>> AntimeridianCheck<T> for [P] {
     }
 }
 
-/// Longitudes made continuous across ±180: each point keeps the shortest step from the one
-/// before, so a track straddling the antimeridian reads as one interval.
+/// Iterator adapter that makes longitudes continuous across ±180.
 pub trait AntimeridianUnwrap<T: Float>: Iterator + Sized {
+    /// Returns the points with continuous longitudes. Each point takes the shortest step from the
+    /// previous one, so a track across the antimeridian becomes one interval.
+    ///
+    /// The adapter carries a value from one point to the next, so it does not vectorise. Call
+    /// [`AntimeridianCheck::crosses_antimeridian`] first, and unwrap only when it is necessary.
     fn unwrapped(self) -> impl Iterator<Item = Self::Item>;
 }
 
@@ -216,7 +263,7 @@ where
     I: Iterator,
     I::Item: PointCoords<T> + PointSetCoords<T>,
 {
-    // Loop-carried, so it does not vectorise: check `crosses_antimeridian` first.
+    // The carry from one point to the next prevents vectorisation.
     fn unwrapped(self) -> impl Iterator<Item = Self::Item> {
         self.scan(None, |carry: &mut Option<(T, T)>, mut point| {
             let (lon, raw) = match *carry {
@@ -233,17 +280,18 @@ where
 
 // ============= Bounding Box =============
 
-/// Axis-aligned bounding box.
+/// Axis-aligned bounding box. It knows nothing about degrees: the metric gives the meaning of the
+/// coordinates.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct BBox<P> {
-    /// Lowest `x` and `y`; the south-west corner of a geographic box.
+    /// Lowest `x` and `y`: the south-west vertex of a geographic box.
     pub min: P,
-    /// Highest `x` and `y`; the north-east corner of a geographic box.
+    /// Highest `x` and `y`: the north-east vertex of a geographic box.
     pub max: P,
 }
 
 impl<P> BBox<P> {
-    /// Smallest box holding every item; `None` for an empty slice.
+    /// Returns the smallest box that contains all the items, or `None` for an empty slice.
     pub fn from_items<T, I>(items: &[I]) -> Option<Self>
     where
         T: Float,
@@ -272,7 +320,7 @@ impl<P> BBox<P> {
         })
     }
 
-    /// Grows this box to cover `other`.
+    /// Extends this box to cover `other`.
     pub fn merge<T>(&mut self, other: &Self)
     where
         T: Float,
@@ -284,7 +332,7 @@ impl<P> BBox<P> {
         self.max.set_y(T::max(self.max.y(), other.max.y()));
     }
 
-    /// Midpoint of the box.
+    /// Returns the middle point of the box.
     pub fn center<T>(&self) -> P
     where
         T: Float,
@@ -297,7 +345,7 @@ impl<P> BBox<P> {
         )
     }
 
-    /// Distance from `min` to `max` under `metric`.
+    /// Returns the distance from `min` to `max` with `metric`.
     pub fn diagonal<T, M>(&self, _metric: M) -> T
     where
         T: Float,
@@ -307,7 +355,7 @@ impl<P> BBox<P> {
         M::distance(&self.min, &self.max)
     }
 
-    /// Distinct corners: one for a point, two for a segment, four otherwise.
+    /// Returns the distinct vertices: one for a point, two for a segment, four for a rectangle.
     pub fn vertices<T>(&self) -> Vertices<P>
     where
         T: Float,
@@ -338,8 +386,8 @@ mod tests {
         BBox::from_items(v.as_slice()).unwrap()
     }
 
-    // Swept against libm over [-π/2, π/2]: within the bound, and not so far under it that the
-    // bound is stale.
+    // Compared with libm on [-π/2, π/2]. The error must be within the bound, and not so far below
+    // it that the bound is out of date.
     #[test]
     fn cos_lat_holds_its_bound_over_every_latitude() {
         const BOUND: f64 = 2.2e-10;

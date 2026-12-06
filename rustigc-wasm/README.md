@@ -1,39 +1,36 @@
 # rustigc-wasm
 
-WASM bindings for [rustigc](../rustigc), as the `rustigc-wasm` npm package.
+[![npm](https://img.shields.io/npm/v/rustigc-wasm.svg)](https://www.npmjs.com/package/rustigc-wasm)
+[![license](https://img.shields.io/npm/l/rustigc-wasm.svg)](#license)
 
-| directory | package | |
-|---|---|---|
-| `pkg/` | `rustigc-wasm` | the bindings: wasm, ESM glue and types, all generated |
-| `utils/` | `rustigc-wasm-utils` | optional helpers: `Log` with local times, `track_bytes` decoder |
-| `score/` | — | example CLI, not published |
+Parse IGC flight recorder files and score cross-country flights in the browser and in Node.js.
+These are the WebAssembly bindings of [rustigc](https://github.com/jbrun3t/rustigc), a Rust
+library.
 
-## Prerequisites
+## Features
 
-| | Debian package |
-|---|---|
-| `wasm32-unknown-unknown` target | `libstd-rust-dev-wasm32` |
-| `wasm-pack` | `wasm-pack` |
-| `wasm-bindgen` | `wasm-bindgen` |
-| `wasm-opt` | `binaryen` |
+- **Parses IGC files**: headers and the track of fixes.
+- **Detects flights** in a track: takeoff and landing.
+- **Finds best task** of a flight for a ruleset: free distance, triangles, FAI triangles.
+  XContest and FFVL CFD rules are built in. More ruleset provided as samples, custom ruleset can
+  be loaded as JSON.
+- **Draws the result as GeoJSON**, ready for a map.
 
-## Build
+One build works in browsers and in Node.js. TypeScript types are included.
+
+## Install
 
 ```sh
-wasm-pack build rustigc-wasm --target web
-npm install     # links the three packages together; needs pkg/ to exist
-npm run build   # tsc over utils/ and score/
+npm install rustigc-wasm
 ```
 
-`--target web` hands the wasm bytes to the standard `WebAssembly` API instead of importing the
-`.wasm` as an ES module. Node still marks that import experimental — stability 1.1, one warning
-per run — so this is the target that serves browsers, node and the single-file binary from one
-artifact.
+[`rustigc-wasm-utils`](https://www.npmjs.com/package/rustigc-wasm-utils) is an optional package
+with helpers: a fast track decoder, local times and text input.
 
-## Usage
+## Quick start
 
-The wasm has to be instantiated before the first call. In a browser, `init` fetches it from
-beside the module:
+Instantiate the WebAssembly module before the first call. In a browser, `init` fetches it from the
+directory of the package:
 
 ```ts
 import init, { Log, Ruleset, preset_names } from "rustigc-wasm";
@@ -41,7 +38,17 @@ import init, { Log, Ruleset, preset_names } from "rustigc-wasm";
 await init();
 ```
 
-Then the API is fairly similar to the Rust one:
+In Node.js, give the bytes to `initSync`:
+
+```ts
+import { readFileSync } from "node:fs";
+import { initSync, Log, Ruleset } from "rustigc-wasm";
+
+const wasm = new URL("rustigc_wasm_bg.wasm", import.meta.resolve("rustigc-wasm"));
+initSync({ module: readFileSync(wasm) });
+```
+
+The API is then similar to the Rust API:
 
 ```ts
 const log = new Log(igc);                       // Uint8Array of IGC
@@ -50,98 +57,112 @@ log.fix_count                                   // 25459
 log.header("PLT")                               // { text: "Mike Young", origin: "flightrecorder" }
 log.longest_flight()                            // { start: 125, stop: 25425 }
 const xcontest = Ruleset.preset("xcontest");    // or Ruleset.from_json(text), your own rules
-log.score(xcontest)                             // over the longest detected flight
+log.score(xcontest)                             // on the longest detected flight
 log.describe(xcontest)                          // GeoJSON: detects, scores and draws
 
-preset_names()                                  // what Ruleset.preset accepts
+preset_names()                                  // the ids that Ruleset.preset accepts
 ```
 
-Documentation is in `pkg/rustigc_wasm.d.ts`, generated from the doc comments in
-`src/lib.rs` along with interfaces for `Fix`, `Flight`, `Header` and `Score`.
+The reference is the type file of the package, `rustigc_wasm.d.ts`. It documents each method and
+the `Fix`, `Flight`, `Header` and `Score` interfaces.
 
-GeoJSON crosses as a string rather than an object: a track would otherwise become as many arrays,
-and a caller either prints it or hands it to a map. `JSON.parse` it for objects.
+## GeoJSON
 
-`describe` detects, scores and draws in one call. `export` draws the `flights`/`score` results
-handed to it and searches for nothing itself — use it when you already have them.
+`describe` detects, scores and draws in one call. `export` draws the flight and the score that you
+give, and searches for nothing. Use it if you already have them.
 
-## Bulk track access
+The two return a string, not an object: you can print it or give it to a map directly. Use
+`JSON.parse` to get objects.
 
-`track` builds one object per fix through `serde_wasm_bindgen`; `track_bytes` hands over the
-`#[repr(C)] Fix` array as a `Uint8Array` and leaves the decoding to the caller. Measured on
-`fai-01`, 25 459 fixes:
+## Scoring without a log
+
+`Scorer` scores a table of coordinates, so a track that does not come from an IGC file gets the
+same scoring. It takes one `Float64Array` of latitude and longitude values in alternation, in
+decimal degrees and in flight order:
+
+```ts
+const scorer = new Scorer(Float64Array.of(45.00, 6.00, 45.05, 6.10, 45.20, 6.30));
+
+scorer.solve(Ruleset.preset("xcontest"))   // Score | undefined; each fix is an index into the table
+```
+
+The full table is scored. Two pairs of coordinates are the minimum. The buffer is used directly,
+without a conversion.
+
+## Fast track access
+
+`track` returns one object per fix. `track_bytes` returns the same track as raw bytes, and a decoder
+turns them into the same objects about 10 times faster. Measured on a track of 25 459 fixes:
 
 | | time | memory |
 |---|---|---|
-| `track` — serde to objects | 10 ms | 3.40 MB heap |
-| `track_bytes` — copy only | 0.3 ms | 0.78 MB, exactly the raw track |
-| `track_bytes` + a `DataView` loop to the *same* objects | 1.05 ms | 2.5 MB heap |
+| `track` | 10 ms | 3.40 MB heap |
+| `track_bytes`, copy only | 0.3 ms | 0.78 MB, exactly the raw track |
+| `track_bytes` and a `DataView` loop to the same objects | 1.05 ms | 2.5 MB heap |
 
-Decoding the bytes yourself is **10x faster than serde for identical objects**. Both are a single
-call — the difference is what happens underneath. `serde_wasm_bindgen` builds the array from inside
-wasm and calls back out per fix: `Object::new` and an array append each time, against one buffer
-copy for `track_bytes`.
-
-`track` needs nothing of the caller; `track_bytes` is for a caller who will decode, and
-`rustigc-wasm-utils` ships a decoder so that caller does not have to write one:
+`rustigc-wasm-utils` contains the decoder:
 
 ```ts
 import { fixes } from "rustigc-wasm-utils";
 
-log.track                // Fix[], straight from the binding
+log.track                // Fix[], from the binding
 fixes(log.track_bytes)   // the same Fix[], 10x faster
 ```
 
-The layout is 32 bytes per fix, little-endian, matching `Fix`:
+To write your own decoder, the layout is 32 bytes per fix, little-endian:
 
 | offset | 0 | 4 | 8 | 16 | 24 | 28 |
 |---|---|---|---|---|---|---|
 | | `u32` timestamp | *pad* | `f64` lat | `f64` lon | `i32` baro_alt | `i32` gnss_alt |
 
-## Scoring without a log
-
-`Scorer` scores a table of coordinates, so a track that never came from an IGC file scores the same
-way. It takes one `Float64Array` of interleaved latitude and longitude, decimal degrees, in flight
-order — that is `[f64; 2]`'s own layout, so the buffer crosses once and is adopted rather than
-converted.
-
-```ts
-const scorer = new Scorer(Float64Array.of(45.00, 6.00, 45.05, 6.10, 45.20, 6.30));
-
-scorer.solve(Ruleset.preset("xcontest"))   // Score | undefined; every fix an index into the table
-```
-
-The whole table is the window, and at least two pairs of coordinates are required.
-
 ## Local times
 
-`Log.datetime` is UTC and `Log.tzn` is whatever offset the recorder declared.
+`Log.datetime` is in UTC. `Log.tzn` is the offset that the recorder declares. That offset is a
+setting of the instrument and can be out of date. If you have a timezone database, apply the real
+zone to `Log.datetime` yourself.
 
-`TZN` is the pilot's instrument setting and can simply be stale — a caller holding a real tz
-dataset should shift `Log.datetime` itself instead.
+`rustigc-wasm-utils/datetime` applies the `TZN` offset only, with no zone lookup. Call
+`LocalTime.of(log)`, then `.at(timestamp)` for a `{ date, time }` and `.zone` for the name of the
+offset.
 
-`rustigc-wasm-utils/datetime` shifts by `TZN` alone, with no zone lookup: `LocalTime.of(log)`, then
-`.at(timestamp)` for a `{ date, time }` and `.zone` for how it reads.
+`rustigc-wasm-utils/log` extends `Log` with text input, `datetimeAt(timestamp)` and `zone`. All the
+methods of the binding stay available. Text is converted one character to one byte.
 
-## A friendlier `Log`
+## More documentation
 
-`rustigc-wasm-utils/log` extends the binding's `Log` rather than wrapping it, so everything it already
-does is still there. It adds text input, `datetimeAt(timestamp)` and `zone`. Text is converted one
-character to one byte.
+- [Scoring design](https://github.com/jbrun3t/rustigc/blob/main/documentation/scoring.md),
+  with the validation documentation and the WebAssembly performance.
+- [Adding a ruleset](https://github.com/jbrun3t/rustigc/blob/main/documentation/add-a-ruleset.md).
 
-## Tests
+## Development
 
-`npm test` runs `test/binding.test.mjs` on node's own test runner — no dependency, and it needs
-`pkg/` built and `npm install` run. It checks that each entry point crosses the boundary and that
-the results agree with the blessed corpus, including a `Scorer` table against the same window's
-`Log.score`. The corpus itself is `rustigc`'s to sweep, not this package's.
+The sources are in the [rustigc repository](https://github.com/jbrun3t/rustigc/tree/main/rustigc-wasm).
 
-## Example CLI
+Prerequisites:
 
-`score/` mirrors `rustigc-xc-score`, reading IGC on stdin. It is the
-example and smoke test for these bindings, not a supported tool, and will not be published.
-`cli.ts` holds the work; `rustigc-wasm-score.ts` and `sea.ts` differ only in where they get
-the wasm, from beside the bindings or from a single executable's assets.
+| | Debian package |
+|---|---|
+| `wasm32-unknown-unknown` target | `libstd-rust-dev-wasm32` |
+| `wasm-pack` | `wasm-pack` |
+| `wasm-bindgen` | `wasm-bindgen` |
+| `wasm-opt` | `binaryen` |
+
+```sh
+wasm-pack build rustigc-wasm --target web
+npm install     # links the three packages; pkg/ must exist
+npm run build   # tsc on utils/ and score/
+npm test        # node test runner on test/binding.test.mjs
+```
+
+`--target web` gives the wasm bytes to the standard `WebAssembly` API. The alternative imports the
+`.wasm` as an ES module, which Node.js still marks as experimental, with one warning per run. So
+this target gives one artifact for browsers, for Node.js and for the single-file binary.
+
+The tests check that each entry point works across the wasm boundary, and that the results agree
+with the reference corpus. The full corpus is tested in `rustigc`, not in this package.
+
+`score/` is an example CLI, equivalent to `rustigc-xc-score`. It reads IGC on stdin. It is an
+example and a smoke test for the bindings, not a supported tool:
 
 ```sh
 node rustigc-wasm/score/dist/rustigc-wasm-score.js --ruleset xcontest --format human < flight.igc
@@ -151,3 +172,7 @@ node rustigc-wasm/score/dist/rustigc-wasm-score.js --ruleset-file my-league.json
 ## License
 
 `GPL-2.0-or-later WITH Classpath-exception-2.0`
+
+The Classpath exception means linking against the library or its bindings — statically or
+dynamically — does not require your own code to be GPL-licensed. Only modifications to
+`rustigc` itself stay under the GPL. See [LICENSE](LICENSE) for the full text.

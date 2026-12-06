@@ -2,8 +2,8 @@
 
 """Parsing and cross-country scoring of IGC flight recorder files.
 
-`Log` is the entry point. It parses an IGC file, exposes its metadata and its `Track`, detects
-the flights in it, scores them against a `Ruleset`, and draws the result as GeoJSON:
+`Log` is the entry point. It parses an IGC file and gives its metadata and its `Track`. It detects
+the flights in the track, scores them against a `Ruleset`, and draws the result as GeoJSON:
 
     from rustigc_py import Log, Ruleset
 
@@ -17,20 +17,19 @@ the flights in it, scores them against a `Ruleset`, and draws the result as GeoJ
 
     open("flight.geojson", "w").write(log.export(flight, score))
 
-The track is a numpy structured array, copied once out of Rust. Parsing, detection and scoring
+The track is a numpy structured array, copied once from Rust. Parsing, detection and scoring
 release the GIL.
 
-`Scorer` scores a table of coordinates on its own, with no IGC file behind it:
+`Scorer` scores a table of coordinates directly, without an IGC file:
 
     from rustigc_py import Ruleset, Scorer
 
     score = Scorer(points).score(Ruleset.preset("xcontest"))   # points: (N, 2) [lat, lon]
 
-A ruleset is a preset, listed by `preset_names()`, or a caller's own JSON content, read with
-`Ruleset.from_json`.
+A ruleset is a preset, from the list that `preset_names()` returns, or JSON content from the
+caller, read with `Ruleset.from_json`.
 
-`rustigc_py._bindings` is the raw extension module this package is built on, not an interface to use
-directly.
+`rustigc_py._bindings` is the raw extension module under this package. Do not use it directly.
 """
 
 from importlib.metadata import version

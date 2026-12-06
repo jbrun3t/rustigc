@@ -13,8 +13,8 @@ if TYPE_CHECKING:
 class Flight:
     """One flight section detected in a track.
 
-    Obtained from `Log.flights()`, and drawable by `Log.export`. `start` and `stop` are indices
-    into the track it was detected in; `takeoff` and `landing` are the fixes they point at.
+    `Log.flights()` returns it, and `Log.export` can draw it. `start` and `stop` are indices into
+    the track where it was detected. `takeoff` and `landing` are the fixes at these indices.
     """
 
     def __init__(self, track: Track, data: dict):
@@ -22,7 +22,7 @@ class Flight:
         self._data = data
 
     def __getattr__(self, name):
-        """Scalars of the section as detection reports them: `start`, `stop`."""
+        """Return a scalar of the section, as the detection gives it: `start` or `stop`."""
         try:
             return self._data[name]
         except KeyError:
@@ -35,7 +35,10 @@ class Flight:
 
     @property
     def landing(self) -> "Fix":
-        """Last fix of the section."""
+        """Fix at `stop`.
+
+        It is the first fix on the ground after the flight, or the last fix of the track.
+        """
         return self._track[self._data["stop"]]
 
     def __repr__(self) -> str:
@@ -43,9 +46,9 @@ class Flight:
 
 
 class Flights(list):
-    """The sections of one detection pass, as a list, empty when none was detected."""
+    """Sections of one detection, as a list. The list is empty if no flight was detected."""
 
     @property
     def longest(self) -> Flight | None:
-        """The longest section by fix span, None when the list is empty."""
+        """Section with the most fixes, or None if the list is empty."""
         return max(self, key=lambda f: f.stop - f.start, default=None)

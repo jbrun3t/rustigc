@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! GeoJSON output for a track, the flights detected in it, and what they scored.
+//! GeoJSON output for a track, its detected flights and their scores.
 
 use geojson::{Feature, FeatureCollection, Geometry, JsonObject, JsonValue};
 
@@ -11,81 +11,82 @@ use super::iter::pairs;
 use crate::score::round_mm;
 use crate::{Fix, Flight, Log, Ruleset, ScoreError, ScoringResult, TrackError};
 
-/// Header codes copied into the `metadata` feature.
+/// Header codes that the `metadata` feature copies.
 const LABELS: [&str; 1] = ["PLT"];
 
 /// One layer of a flight, as GeoJSON.
 ///
-/// Implemented by [`Flight`] and [`ScoringResult`], which is what [`Log::export`] draws. A layer
-/// carries fix indices only, so it must be drawn against the track it was produced from.
+/// [`Flight`] and [`ScoringResult`] implement it, and [`Log::export`] draws them. A layer holds
+/// only fix indices, so draw it against the track that it comes from.
 ///
 /// # Roles
 ///
-/// Every feature declares a `role`:
+/// Each feature has a `role`:
 ///
-/// | `role` | geometry | carries |
+/// | `role` | geometry | content |
 /// | --- | --- | --- |
-/// | `track` | LineString, 3D | the whole flown line and its `coordTimes` |
+/// | `track` | LineString, 3D | the full flown line and its `coordTimes` |
 /// | `marker` | Point, 3D | `name`, `fix`, `timestamp` |
-/// | `leg` | LineString | a scored side: `name` (`leg0`…), `from`, `to`, `distance_m` |
-/// | `closing` | LineString | a circuit's closing side, named `entry`, `exit` or `gap` |
+/// | `leg` | LineString | one scored leg: `name` (`leg0`…), `from`, `to`, `distance_m` |
+/// | `closing` | LineString | one closing part of a circuit, with the name `entry`, `exit` or `gap` |
 /// | `metadata` | none | `datetime`, `tzn`, `headers` |
 /// | `score` | none | `rule`, `score`, `distance_km`, `distance_m`, `gap_m`, `threshold_m`, `penalty`, `multiplier`, `circuit` |
 ///
-/// Markers are named `takeoff`, `landing`, `Entry`, `tp0`…`tp(n-1)` and `Exit`, and that is what a
-/// leg's `from`/`to` refer to.
+/// The marker names are `takeoff`, `landing`, `Entry`, `tp0`…`tp(n-1)` and `Exit`. The `from` and
+/// `to` of a leg refer to these names.
 ///
-/// An open task is drawn as `leg`s alone, `leg0` starting at its entry and the last one ending at
-/// its exit. A circuit's `leg`s close over its turnpoints, with `closing` legs — `entry`, `exit`
-/// and `gap` — beside them. A leg's `distance_m` is its geodesic length.
+/// An open task has only `leg` features: `leg0` starts at the entry, and the last leg ends at the
+/// exit. For a circuit, the `leg` features close over the turnpoints, and three `closing` features
+/// go with them: `entry`, `exit` and `gap`. The `distance_m` of a leg is its geodesic length.
 ///
-/// `datetime` is ISO 8601; every `timestamp` and `coordTimes` entry is milliseconds after it.
-/// `tzn`, when the log declares one, is its offset to local time in hours. `headers` holds the
+/// `datetime` is ISO 8601. Each `timestamp` and each `coordTimes` entry is in milliseconds after
+/// it. `tzn` is the offset to local time in hours, if the log declares one. `headers` holds the
 /// pilot name.
 ///
-/// Positions are `[lon, lat]`, with `gnss_alt` third on markers and the track. Degrees are rounded
-/// to eight decimals.
+/// Positions are `[lon, lat]`. Markers and the track add `gnss_alt` as a third value. Degrees are
+/// rounded to eight decimals.
 pub trait GeoJson: Sync {
-    /// Features for `self`, its fix indices resolved against `track`.
+    /// Returns the features of this layer. `track` gives the position of each fix index.
     ///
     /// # Errors
     ///
-    /// [`TrackError::FixOutOfRange`] when `track` does not hold a fix this layer draws.
+    /// [`TrackError::FixOutOfRange`] if a fix of this layer is not in `track`.
     fn features(&self, track: &[Fix]) -> Result<Vec<Feature>, TrackError>;
 }
 
 // --- Helpers ---
 
-/// Properties holding `role`.
+/// Creates properties with the given `role`.
 fn props(role: &str) -> JsonObject {
     let mut props = JsonObject::new();
     props.insert("role".into(), role.into());
     props
 }
 
-/// Rounds to eight decimals, about a millimeter.
+/// Rounds to eight decimals, which is about one millimeter.
 fn round_deg(degrees: f64) -> f64 {
     (degrees * 1e8).round() / 1e8
 }
 
-/// `[lon, lat]` of a fix.
+/// Returns `[lon, lat]` of a fix.
 fn position(fix: &Fix) -> [f64; 2] {
     [round_deg(fix.lon), round_deg(fix.lat)]
 }
 
-/// `[lon, lat, gnss_alt]` of a fix.
+/// Returns `[lon, lat, gnss_alt]` of a fix.
 fn position3d(fix: &Fix) -> [f64; 3] {
     [round_deg(fix.lon), round_deg(fix.lat), fix.gnss_alt as f64]
 }
 
-/// Every fix's timestamp, for `coordTimes`.
+/// Returns the timestamp of each fix, for `coordTimes`.
 fn coord_times(track: &[Fix]) -> Vec<JsonValue> {
     track.iter().map(|fix| fix.timestamp.into()).collect()
 }
 
 // --- Geometries ---
 
-/// Fix `index` of `track`, as an error rather than the panic indexing would raise.
+/// Returns the fix `index` of `track`. An index out of range gives an error, where an index
+/// expression would panic.
 fn at(track: &[Fix], index: usize) -> Result<&Fix, TrackError> {
     track.get(index).ok_or(TrackError::FixOutOfRange {
         index,
@@ -93,7 +94,7 @@ fn at(track: &[Fix], index: usize) -> Result<&Fix, TrackError> {
     })
 }
 
-/// A `marker` on fix `fix.0`, named `fix.1`.
+/// Creates a `marker` feature on the fix `fix.0`, with the name `fix.1`.
 fn marker(
     track: &[Fix],
     fix: &(usize, &str),
@@ -115,7 +116,7 @@ fn marker(
     })
 }
 
-/// The `takeoff` and `landing` markers.
+/// Gives the `takeoff` and `landing` markers.
 impl GeoJson for Flight {
     fn features(&self, track: &[Fix]) -> Result<Vec<Feature>, TrackError> {
         Ok(vec![
@@ -125,7 +126,7 @@ impl GeoJson for Flight {
     }
 }
 
-/// The `score` feature: the result's scalars, without geometry.
+/// Creates the `score` feature: the scalar values of the result, with no geometry.
 fn score(result: &ScoringResult) -> Feature {
     let mut props = props("score");
     props.insert("rule".into(), result.description.clone().into());
@@ -145,7 +146,7 @@ fn score(result: &ScoringResult) -> Feature {
     }
 }
 
-/// A straight line between two named fixes, with its geodesic length.
+/// Creates a straight line between two named fixes, with its geodesic length.
 fn leg(
     track: &[Fix],
     from: &(usize, &str),
@@ -174,7 +175,7 @@ fn leg(
     })
 }
 
-/// The score, the legs of the task, and a marker on every fix the rule picked.
+/// Gives the score, the legs of the task, and a marker on each fix that the rule selected.
 impl GeoJson for ScoringResult {
     fn features(&self, track: &[Fix]) -> Result<Vec<Feature>, TrackError> {
         let mut features = Vec::new();
@@ -201,7 +202,7 @@ impl GeoJson for ScoringResult {
         features.push(marker(track, &exit, "marker", "#ff0000")?);
 
         if !self.circuit {
-            // An open task's legs run from entry to exit.
+            // The legs of an open task go from the entry to the exit.
             chain.insert(0, entry);
             chain.push(exit);
         } else {
@@ -221,7 +222,7 @@ impl GeoJson for ScoringResult {
             features.push(leg(track, &exit, &entry, "closing", "gap", "#00a000", 2)?);
         }
 
-        // An empty chain would mean a rule of cardinality below 2.
+        // An empty chain means a rule with a cardinality below 2.
         assert!(!chain.is_empty());
 
         let legs: Vec<Feature> = pairs(&chain, self.circuit)
@@ -238,16 +239,17 @@ impl GeoJson for ScoringResult {
     }
 }
 
-/// Whether a log's flown line is drawn.
+/// Selects if the flown line of a log is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackLine {
-    /// Include the `track` feature, the whole line as flown.
+    /// Include the `track` feature: the full line as flown.
     Draw,
-    /// Leave it out, keeping only the metadata and the layers given.
+    /// Do not include it. Only the metadata and the given layers remain.
     Skip,
 }
 
 impl Log {
+    /// Creates the `metadata` feature.
     fn metadata_export(&self) -> Feature {
         let mut props = props("metadata");
 
@@ -277,6 +279,7 @@ impl Log {
         }
     }
 
+    /// Creates the `track` feature.
     fn trackline_export(&self) -> Feature {
         let mut props = props("track");
         props.insert("stroke".into(), "#ff0000".into());
@@ -291,13 +294,14 @@ impl Log {
         }
     }
 
-    /// Draws `layers` over this log, `line` deciding whether the flown line comes with them.
+    /// Draws `layers` on this log. `line` selects if the flown line is included.
     ///
-    /// The `metadata` feature is always there.
+    /// The `metadata` feature is always included. The collection has no `bbox` if the track crosses
+    /// the antimeridian.
     ///
     /// # Errors
     ///
-    /// [`TrackError::FixOutOfRange`] when a layer reads a fix this log's track does not hold.
+    /// [`TrackError::FixOutOfRange`] if a layer uses a fix that is not in the track of this log.
     pub fn export_with(
         &self,
         layers: &[&dyn GeoJson],
@@ -315,7 +319,7 @@ impl Log {
             features.extend(layer.features(&self.track)?);
         }
 
-        // Geojson wants west, south, east, north
+        // GeoJSON requires west, south, east, north.
         // FIXME: no bbox for a track crossing the antimeridian
         let bbox = (!self.track.crosses_antimeridian())
             .then(|| BBox::<SPoint>::from_items(&self.track))
@@ -333,11 +337,11 @@ impl Log {
         })
     }
 
-    /// Draws `window` and the task `scored` found in it, each when there is one.
+    /// Draws `window` and `scored`, the task found in that window, if they are given.
     ///
     /// # Errors
     ///
-    /// [`TrackError::FixOutOfRange`] when either was produced from a longer track.
+    /// [`TrackError::FixOutOfRange`] if one of them comes from a longer track.
     pub fn export(
         &self,
         window: Option<Flight>,
@@ -357,15 +361,27 @@ impl Log {
         self.export_with(&layers, line)
     }
 
-    /// Everything this log describes about itself: the longest flight detected in it, and what
-    /// that flight scored under `ruleset`.
+    /// Returns all that this log can tell about itself: the longest flight detected in it, and the
+    /// score of that flight with `ruleset`.
     ///
-    /// Use [`Log::export`] when the flight and score are already at hand.
+    /// Use [`Log::export`] if you already have the flight and the score.
     ///
     /// # Errors
     ///
-    /// [`ScoreError::Track`] only through a detected window this log's track does not hold, which
-    /// would be a bug in detection.
+    /// [`ScoreError::Track`] only if the detected window is not in the track of this log, which is
+    /// a bug in the detection.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use rustigc::{Log, Ruleset};
+    ///
+    /// let log = Log::new(&std::fs::read("flight.igc")?)?;
+    /// let collection = log.describe(&Ruleset::preset("xcontest")?)?;
+    ///
+    /// println!("{collection}");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn describe(&self, ruleset: &Ruleset) -> Result<FeatureCollection, ScoreError> {
         let window = Flight::longest(&self.flights()).copied();
         let scored = window
@@ -373,8 +389,8 @@ impl Log {
             .transpose()?
             .flatten();
 
-        // Nothing here comes from the caller: an out-of-range index would be a bug in detection
-        // or scoring, not a failure to report.
+        // No value here comes from the caller. An index out of range is a bug in the detection or
+        // in the scoring, not an error to report.
         Ok(self
             .export(window, scored.as_ref(), TrackLine::Draw)
             .expect("detection and scoring index this log's own track"))

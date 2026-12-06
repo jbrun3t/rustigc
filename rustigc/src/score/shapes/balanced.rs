@@ -11,12 +11,13 @@ use super::circuit::{Circuit, circuit_dynamic_search};
 use super::common::{candidate_to_path, transition_matrices};
 use super::{Candidate, Scorer, ShapeBound, ShapeKind, ShapePeek, ShapeSpec};
 
-/// A closed circuit whose shortest leg is at least `MINSIDE` per mille of the total: 280 is the FAI
-/// triangle's 28 %.
+/// Closed circuit whose shortest leg is `MINSIDE` per mille of the total or more. 280 is the 28 %
+/// of the FAI triangle.
 #[derive(Debug)]
 pub struct BalancedCircuit<const TP: usize, const MINSIDE: u32> {}
 
 impl<const TP: usize, const MINSIDE: u32> BalancedCircuit<TP, MINSIDE> {
+    /// Returns `MINSIDE` as a fraction of the total.
     fn ratio(&self) -> f64 {
         MINSIDE as f64 / 1000.0
     }
@@ -46,17 +47,19 @@ impl<const TP: usize, const MINSIDE: u32> ShapeBound for BalancedCircuit<TP, MIN
         let path = candidate_to_path(scorer, c);
         let transitions = transition_matrices(pairs(&path, true), true);
 
-        // shortest leg >= ratio * total, so total <= shortest / ratio. Each leg is at most the
-        // longest transition between its two boxes, so the smallest of those caps the shortest.
+        // shortest leg >= ratio * total, so total <= shortest / ratio. A leg is not longer than the
+        // longest transition between its two boxes. The smallest of these values is therefore an
+        // upper limit for the shortest leg.
         let short_max = transitions
             .iter()
             .map(|tr| tr.rows().flatten().fold(f64::NAN, |r, v| r.max(*v)))
             .fold(f64::NAN, |r, v| r.min(v));
         let shape_min = circuit_dynamic_search(transitions.as_slice(), &f64::min);
 
-        // Nothing in these boxes is short enough to balance. The ratio must not reject what the
-        // geodesic would accept: `peek`'s test reversed, the shortest leg stretched and the total
-        // shrunk. The cap stays on that stretched scale, as on the leaves it bounds.
+        // No circuit in these boxes is short enough to meet the ratio. The test must not refuse a
+        // circuit that the geodesic accepts, so it is the opposite of the test in `peek`: the
+        // shortest leg is stretched and the total is shrunk. `balanced_max` keeps its stretched
+        // value. It is not converted back to the FCC scale.
         let balanced_max = scorer.stretch(short_max) / self.ratio();
         if balanced_max < scorer.shrink(shape_min) {
             return 0f64;
@@ -88,7 +91,8 @@ impl<const TP: usize, const MINSIDE: u32> ShapePeek for BalancedCircuit<TP, MINS
             from = to;
         }
 
-        // The ratio must still hold on the geodesic: the total stretched, the shortest leg shrunk.
+        // The ratio must also be true on the geodesic, so the total is stretched and the shortest
+        // leg is shrunk.
         if scorer.stretch(total) * self.ratio() > scorer.shrink(short) {
             return 0.;
         }

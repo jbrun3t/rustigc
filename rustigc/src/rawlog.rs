@@ -11,31 +11,44 @@ use crate::{DecodeError, Log};
 
 use serde::{Deserialize, Serialize};
 
-/// An IGC file as records, borrowing from the bytes it was parsed from.
+/// IGC file as a list of records. It borrows from the bytes that it was parsed from.
 ///
-/// Keeps every record, including the ones [`Log`] drops, and checks nothing beyond each record's
-/// syntax. `Display` prints it back as IGC.
+/// A `RawLog` keeps each record, including those that [`Log`] drops. It checks only the syntax of
+/// each record. `Display` prints it back as IGC.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(bound(deserialize = "'de: 'a"))]
 pub struct RawLog<'a> {
-    /// Every line of the file, in order, unreadable ones included as [`Record::Bad`].
+    /// All the lines of the file, in order. A line that cannot be read is a [`Record::Bad`].
     pub records: Vec<Record<'a>>,
 }
 
 impl<'a> RawLog<'a> {
-    /// Parses `input`, an IGC file read as bytes, borrowing from it.
+    /// Parses `input`, the bytes of an IGC file, and borrows from it.
     ///
-    /// Timestamps are carried past midnight, so a flight spanning two days keeps counting up.
+    /// Timestamps continue after midnight: for a flight over two days, they keep increasing.
     ///
     /// # Errors
     ///
-    /// [`DecodeError::Parse`] when not a single record can be read.
+    /// [`DecodeError::Parse`] if no record can be read.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::{RawLog, Record};
+    ///
+    /// let raw = RawLog::new(b"AFLA1BX\nLXXX a comment\nnot a record\n")?;
+    ///
+    /// assert_eq!(raw.records.len(), 3);
+    /// assert!(matches!(raw.records[2], Record::Bad(_)));
+    /// # Ok::<(), rustigc::DecodeError>(())
+    /// ```
     pub fn new(input: &'a [u8]) -> Result<Self, DecodeError> {
         let mut offset: u32 = 0;
         let mut lastts: u32 = 0;
         let records = repeat(
             1..,
-            // winnow's `Alt` tuple impl tops out at 10 elements, so 13 record kinds need splitting.
+            // `Alt` of winnow accepts tuples of 10 elements at most, so the 13 record types are in
+            // two groups.
             alt((
                 alt((b_record, k_record, e_record, f_record, h_record, l_record)),
                 alt((
@@ -51,8 +64,10 @@ impl<'a> RawLog<'a> {
     }
 }
 
-/// Rebuilds records from a log: the A-record with `XRS` as manufacturer, the headers, the task, the
-/// fixes, and a placeholder G-record. Whatever [`Log`] dropped is not restored.
+/// Builds records from a log: the A-record with `XRS` as manufacturer, the headers, the task, the
+/// fixes, and a placeholder G-record.
+///
+/// The data that [`Log`] dropped does not come back.
 impl From<Log> for RawLog<'_> {
     fn from(log: Log) -> Self {
         let mut records: Vec<Record> = Vec::new();
@@ -89,10 +104,10 @@ impl From<Log> for RawLog<'_> {
     }
 }
 
-/// Prints the records back as IGC, one per line; a [`Record::Bad`] prints as an empty line.
+/// Prints the records as IGC, one per line. A [`Record::Bad`] prints as an empty line.
 ///
-/// Bytes that are not UTF-8, which the parser accepts, come back replaced, so the output matches
-/// the input only for a UTF-8 file.
+/// The parser accepts bytes that are not UTF-8, and they print as replacement characters. The
+/// output is therefore equal to the input only for a UTF-8 file.
 impl fmt::Display for RawLog<'_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         for rec in &self.records {

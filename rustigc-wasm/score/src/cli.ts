@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Example CLI over the wasm bindings, mirroring `rustigc-xc-score`. Reads IGC on stdin.
+// Example CLI for the wasm bindings, equivalent to `rustigc-xc-score`. It reads IGC on stdin.
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -25,6 +25,7 @@ const OPTIONS = {
 	help: { type: "boolean", short: "h" },
 } as const;
 
+/// Prints the help text.
 function usage(): void {
 	console.error(
 		[
@@ -42,7 +43,7 @@ function usage(): void {
 	);
 }
 
-/// `start,stop` as the `{start, stop}` window the binding takes.
+/// Parses `start,stop` into the `{start, stop}` window that the binding takes.
 function parseWindow(text: string): Flight {
 	const cut = text.indexOf(",");
 	if (cut < 0) {
@@ -63,7 +64,7 @@ function parseWindow(text: string): Flight {
 	};
 }
 
-/// One fix as `HH:MM:SS - [lat,lon] - @index`, dropping the time when the log has no date.
+/// Formats one fix as `HH:MM:SS - [lat,lon] - @index`. The time is omitted if the log has no date.
 function disp(log: Log, index: number): string {
 	const { lat, lon, timestamp } = log.fix(index);
 	const place = `[${lat.toFixed(4)},${lon.toFixed(4)}] - @${index}`;
@@ -72,6 +73,7 @@ function disp(log: Log, index: number): string {
 	return when ? `${when.time} - ${place}` : place;
 }
 
+/// Prints the result for a human reader.
 function humanOutput(log: Log, result: Score): void {
 	const when = log.datetimeAt(log.fix(result.entry).timestamp);
 	console.log(when ? `Flight on ${when.date} ${log.zone}` : "Flight has no date !");
@@ -94,9 +96,9 @@ function humanOutput(log: Log, result: Score): void {
 	console.log(report);
 }
 
-/// Runs the CLI over `wasm`, the bindings' WebAssembly, which each entry point sources its own way.
+/// Runs the CLI with `wasm`, the WebAssembly of the bindings. Each entry point gets it in its own way.
 export function main(wasm: SyncInitInput): void {
-	// First: `usage` lists the rulesets, which calls into the wasm.
+	// Initialize first: `usage` lists the rulesets, and that calls the wasm.
 	initSync({ module: wasm });
 
 	let preset: string | undefined;
@@ -126,7 +128,7 @@ export function main(wasm: SyncInitInput): void {
 		return;
 	}
 
-	// `/dev/stdin` rather than fd 0: reading the fd throws EAGAIN on a pipe node has not drained.
+	// Read `/dev/stdin`, not fd 0: a read of the fd throws EAGAIN on a pipe that node has not drained.
 	const content = readFileSync("/dev/stdin");
 	if (content.length === 0) {
 		console.error("No input on stdin");
@@ -152,7 +154,7 @@ export function main(wasm: SyncInitInput): void {
 	}
 
 	const window = requested ?? log.longest_flight();
-	// Without a flight there is nothing to score, but geojson still draws the track.
+	// Without a flight there is nothing to score, but the geojson output still draws the track.
 	const scored = window ? log.score(ruleset, window) : undefined;
 
 	if (!scored) {
@@ -160,7 +162,7 @@ export function main(wasm: SyncInitInput): void {
 	}
 
 	if (format === "json") {
-		// The scoring report alone, `null` when nothing scored, as `rustigc-xc-score` prints it.
+		// Only the scoring report, or `null` if nothing scored, as `rustigc-xc-score` prints it.
 		console.log(JSON.stringify(scored ?? null, null, 2));
 	} else if (format === "geojson") {
 		console.log(log.export(window, scored));

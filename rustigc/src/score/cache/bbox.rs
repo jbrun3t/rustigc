@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Bounding-box cache, keyed on the inclusive `(start, end)` fix-index range. Building a box is
-//! linear in the range, and the search asks for the same ranges again across sibling candidates.
+//! Bounding-box cache.
+//!
+//! The key is the inclusive `(start, end)` range of fix indices. A box costs one linear pass on its
+//! range, and sibling candidates ask for the same ranges again.
 
 use rustc_hash::FxHashMap;
 
 use crate::utils::geometry::{BBox, SPoint};
 
+/// Bounding boxes by fix range. Use one cache per window, because the key does not identify the
+/// window.
 #[derive(Debug)]
 pub struct BoxCache(FxHashMap<(usize, usize), BBox<SPoint>>);
 
 impl BoxCache {
+    /// Creates an empty cache.
     pub fn new() -> Self {
         BoxCache(FxHashMap::default())
     }
 
-    /// Bounding box of the fixes in `range`, computed on first request.
+    /// Returns the bounding box of the fixes in `range`. The first call for a range computes it.
+    ///
+    /// `range` is inclusive. It must be in order and in `p`.
     pub fn bbox(&mut self, p: &[SPoint], range: &[usize; 2]) -> BBox<SPoint> {
         debug_assert!(
             range[0] <= range[1] && range[1] < p.len(),
@@ -32,6 +39,7 @@ impl BoxCache {
         b
     }
 
+    /// Number of boxes in the cache. Only tests use it.
     #[allow(unused)]
     pub fn len(&self) -> usize {
         self.0.len()

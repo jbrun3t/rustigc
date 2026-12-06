@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Closing-gap cache: the closest pair of fixes between an entry range, up to the first turnpoint,
-//! and an exit range, from the last one — the closing leg of a circuit.
+//! Closing-pair cache for circuits.
 //!
-//! Two `rstar` trees: the cache indexes answered requests by fix index, the search indexes fixes by
-//! projected position.
+//! The closing pair is the two closest fixes between an entry range, which ends at the first
+//! turnpoint, and an exit range, which starts at the last one. Their distance is the closing leg of
+//! the circuit.
+//!
+//! The module uses two `rstar` trees. The cache tree indexes the answered requests by fix index.
+//! The search tree indexes fixes by projected position.
+//!
+//! `documentation/closing-search.md` gives the design in detail.
 
 use rstar::primitives::GeomWithData;
 use rstar::{
@@ -14,19 +19,24 @@ use rstar::{
 use crate::utils::geometry::{BBox, Geodesic, PointDistance, SPoint};
 use crate::utils::projector::CheapProjection;
 
+/// One answered request.
 #[derive(Debug)]
 struct ClosingCacheEntry {
+    /// `[fix found, entry_stop searched]` on the entry side.
     entry: [usize; 2],
+    /// `[exit_start searched, fix found]` on the exit side.
     exit: [usize; 2],
+    /// Geodesic distance of the pair.
     dist: f64,
 }
 
 impl RTreeObject for ClosingCacheEntry {
     type Envelope = AABB<[i32; 2]>;
 
-    /// A rectangle in `(entry_stop, exit_start)` space, from the pair found to the bounds searched.
-    /// A query inside it searches subsets of those ranges that still hold the pair, so the pair is
-    /// still the closest.
+    /// Rectangle in `(entry_stop, exit_start)` space, from the pair found to the limits searched.
+    ///
+    /// A query in the rectangle searches ranges that are smaller but still hold the pair, so the
+    /// pair is still the closest.
     fn envelope(&self) -> Self::Envelope {
         AABB::from_corners(
             [self.entry[0] as i32, self.exit[0] as i32],
@@ -35,25 +45,33 @@ impl RTreeObject for ClosingCacheEntry {
     }
 }
 
+/// Answered closing requests. Use one cache per window, because the key does not identify the
+/// window.
 #[derive(Debug)]
 pub struct ClosingCache(rstar::RTree<ClosingCacheEntry>);
 
 impl ClosingCache {
+    /// Creates an empty cache.
     pub fn new() -> Self {
         ClosingCache(rstar::RTree::new())
     }
 
+    /// Returns an entry whose rectangle contains the query, if there is one.
     fn get(&self, entry_stop: usize, exit_start: usize) -> Option<&ClosingCacheEntry> {
         let point = AABB::from_point([entry_stop as i32, exit_start as i32]);
         self.0.locate_in_envelope_intersecting(point).next()
     }
 
+    /// Records the pair found for a request. `entry` is `[fix found, entry_stop]` and `exit` is
+    /// `[exit_start, fix found]`.
     fn insert(&mut self, entry: [usize; 2], exit: [usize; 2], dist: f64) {
         self.0.insert(ClosingCacheEntry { entry, exit, dist });
     }
 
-    /// Closest pair between `[0, entry_stop]` and `[exit_start, last]`, as
-    /// `(entry, exit, distance)`.
+    /// Finds the closest pair between `[0, entry_stop]` and `[exit_start, last]`.
+    ///
+    /// Returns `(entry, exit, distance)`, with the geodesic distance. `entry_stop` must be before
+    /// `exit_start`.
     pub fn closing(
         &mut self,
         p: &[SPoint],
@@ -76,10 +94,14 @@ impl ClosingCache {
     }
 }
 
-// Search-tree parameters. `bulk_load` reads only `MAX_SIZE`, the leaf size, which sets the tree's
-// depth. Building dominates querying here, so a shallow tree is faster: 24 measured faster than
-// rstar's default 6 and than 48. `MIN_SIZE` and `REINSERTION_COUNT` serve `insert`, unused here;
-// rstar requires `MIN_SIZE <= MAX_SIZE / 2` and `REINSERTION_COUNT < MAX_SIZE - MIN_SIZE`.
+/// Parameters of the search tree.
+///
+/// `bulk_load` reads only `MAX_SIZE`, the leaf size, which sets the depth of the tree. The build
+/// costs more than the queries here, so a shallow tree is faster. 24 measured faster than 6, the
+/// `rstar` default, and than 48.
+///
+/// `MIN_SIZE` and `REINSERTION_COUNT` are for `insert`, which this module does not use. `rstar`
+/// requires `MIN_SIZE <= MAX_SIZE / 2` and `REINSERTION_COUNT < MAX_SIZE - MIN_SIZE`.
 struct ClosingParams;
 
 impl RTreeParams for ClosingParams {
@@ -89,32 +111,38 @@ impl RTreeParams for ClosingParams {
     type DefaultInsertionStrategy = RStarInsertionStrategy;
 }
 
-/// Projected fixes of the tree side, carrying their offset into that side's range.
+/// Search tree: the projected fixes of one range. Each fix carries its offset in that range.
 type Tree = RTree<GeomWithData<SPoint, u32>, ClosingParams>;
 
-/// Nearest point of `tree` closer than `radius`, as `(offset, squared distance)`, or `None` when the
-/// tree holds nothing that close.
+/// Finds the point of `tree` nearest to `point` and not further than `radius`.
+///
+/// Returns `(offset, squared distance)`, or `None` if the tree has no point in that radius.
 fn nearest_under(tree: &Tree, point: &SPoint, radius: f64) -> Option<(usize, f64)> {
     if radius.is_infinite() {
-        // With no bound yet, a radius query would walk the whole tree.
+        // There is no limit yet, and a radius query would visit the full tree.
         return tree
             .nearest_neighbor(*point)
             .map(|o| (o.data as usize, o.distance_2(point)));
     }
 
-    // Inclusive of `radius`, which the caller then rejects for not improving on it
+    // The query includes `radius`. The caller refuses that value because it is not an improvement.
     tree.locate_within_distance(*point, radius)
         .map(|o| (o.data as usize, o.distance_2(point)))
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// Closest pair between `[0, entry_stop]` and `[exit_start, last]`: one range goes in an R-tree in
-/// a local projection, the other queries it. Only the winning pair is measured, on the geodesic:
-/// rules step on the gap, so it carries no FCC error.
+/// Finds the closest pair between `[0, entry_stop]` and `[exit_start, last]`. Returns `(entry,
+/// exit, distance)`.
 ///
-/// Each query searches within the best distance so far. That still finds the optimum: when the loop
-/// reaches the optimum's own fix, its partner is within the radius unless the best already equals
-/// it.
+/// One range goes into an R-tree in a local projection, and the fixes of the other range query it.
+/// The projection is accurate only near its origin, so each call centres it on its own two ranges.
+///
+/// Only the best pair gets its geodesic distance. The closing limit of a variant is a threshold on
+/// the gap, so the gap must have no FCC error.
+///
+/// Each query searches within the best distance so far. This still finds the optimum: when the loop
+/// is at the fix of the optimum, its partner is in the radius, unless the best distance is already
+/// equal.
 fn closest_closing(
     p: &[SPoint],
     entry_stop: usize,
@@ -130,7 +158,8 @@ fn closest_closing(
     bbox.merge(&BBox::from_items(&p[exit_start..]).unwrap());
     let projection = CheapProjection::new(&bbox.center());
 
-    // Tree the shorter range: bulk-loading sorts, so building costs more per point than querying.
+    // Put the shorter range in the tree. A bulk load sorts, so the build costs more per point than
+    // a query.
     let (iter_range, tree_range) = if entry_len > exit_len {
         (entry_range, exit_range)
     } else {
@@ -167,7 +196,7 @@ fn closest_closing(
     let tree_best = tree_start + tree_best_offset;
     let dist = Geodesic::distance(&p[iter_best], &p[tree_best]);
 
-    // Either range may have been iterated: return the pair in track order.
+    // The loop can be on either range. Return the pair in flight order.
     if iter_best <= tree_best {
         (iter_best, tree_best, dist)
     } else {
@@ -213,8 +242,8 @@ mod tests {
         assert_eq!(cache.0.size(), 1);
     }
 
-    // Closest fix (index 2) is short of entry_stop (4), leaving slack on the entry axis: a narrower
-    // entry_stop still lands inside the rectangle the first search stored.
+    // The closest fix (index 2) is before entry_stop (4), so a smaller entry_stop is still in the
+    // rectangle of the first search.
     fn subset_points() -> Vec<SPoint> {
         vec![
             [0.0, 45.0],
@@ -241,7 +270,7 @@ mod tests {
         assert_eq!(cache.0.size(), 1);
     }
 
-    // Two candidate pairs on each side, so shifting which fixes are in range changes the winner.
+    // There are two possible pairs. A change of the fixes in range changes the closest pair.
     fn restart_points() -> Vec<SPoint> {
         vec![
             [0.0, 45.0],
@@ -258,8 +287,9 @@ mod tests {
         let p = restart_points();
         let mut cache = ClosingCache::new();
 
-        // entry_stop matches the cached rectangle exactly, but exit_start (3) falls short of the
-        // cached exit bound (4): not a subset, so this must miss and search again.
+        // entry_stop is equal to that of the cached rectangle, but exit_start (3) is before the
+        // cached exit limit (4). The request is not a subset, so the cache must miss and search
+        // again.
         let first = cache.closing(&p, 1, 4);
         let second = cache.closing(&p, 1, 3);
 
@@ -275,8 +305,8 @@ mod tests {
         let mut cache = ClosingCache::new();
 
         let narrow = cache.closing(&p, 1, 4);
-        // entry_stop (2) exceeds the cached entry bound (1): outside the rectangle, so this must
-        // search the wider range rather than reuse the narrower cached result.
+        // entry_stop (2) is after the cached entry limit (1). The request is out of the rectangle,
+        // so the cache must search the larger range.
         let wider = cache.closing(&p, 2, 4);
 
         assert_eq!(narrow, (1, 4, Geodesic::distance(&p[1], &p[4])));
@@ -284,8 +314,8 @@ mod tests {
         assert_eq!(cache.0.size(), 2);
     }
 
-    // debug_assert! is compiled out in release, and here both indices stay in-bounds even reversed,
-    // so nothing panics at all — no message to catch. Debug-only check.
+    // A release build has no `debug_assert!`, and the reversed indices are still in bounds. Nothing
+    // panics there, so this test is for debug builds only.
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "bad range")]
@@ -296,8 +326,8 @@ mod tests {
         cache.closing(&p, 4, 1);
     }
 
-    // Unlike the reverse case above, an out-of-bound index still panics in release (from the
-    // downstream unwrap) — just not with this message.
+    // An out-of-bound index also panics in a release build, from a later `unwrap`, with a different
+    // message.
     #[test]
     #[cfg_attr(debug_assertions, should_panic(expected = "bad range"))]
     #[cfg_attr(not(debug_assertions), should_panic)]

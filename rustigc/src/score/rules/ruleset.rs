@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
+//! Rulesets: the embedded presets and the JSON loader.
+
 use serde::Deserialize;
 
 use super::rule::Rule;
 use crate::ScoreError;
 
-/// A named set of rules; scoring reports the best result any of them finds.
+/// Named list of rules. A search reports the best result of all the rules.
 ///
-/// [`Ruleset::preset`] reads an embedded one, [`Ruleset::from_json`] a caller's.
+/// [`Ruleset::preset`] reads an embedded ruleset. [`Ruleset::from_json`] reads one from the caller.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ruleset {
+    /// Name, reported in each result.
     name: String,
+    /// Rules, each one checked by [`Rule::check`]. The list is not empty.
     #[serde(deserialize_with = "rules")]
     rules: Vec<Rule>,
 }
 
-/// Deserializes the rule list and runs [`Rule::check`] on each rule. An empty list is an error.
+/// Deserializes the list of rules and runs [`Rule::check`] on each rule. An empty list is an error.
 fn rules<'de, D>(deserializer: D) -> Result<Vec<Rule>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -36,22 +40,65 @@ where
 }
 
 impl Ruleset {
-    /// Reads a ruleset in the format of the files under `rulesets/` in this crate.
+    /// Reads a ruleset from JSON text. The format is that of the files in `rulesets/` of this
+    /// crate.
     ///
     /// # Errors
     ///
-    /// Malformed JSON, an unknown shape, or rules a search cannot use: none at all, a rule with
-    /// no variant, a variant disagreeing with its shape on closing, a rate that improves down a
-    /// variant list, or a free closing after a charged one.
+    /// - Malformed JSON, or an unknown field.
+    /// - An unknown shape.
+    /// - An empty list of rules, or a rule with no variant.
+    /// - A variant whose closing disagrees with its shape: a circuit needs a closing, an open shape
+    ///   cannot have one.
+    /// - A multiplier higher than that of the variant before it.
+    /// - A free closing after a penalized one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Ruleset;
+    ///
+    /// let ruleset = Ruleset::from_json(r#"{
+    ///     "name": "club",
+    ///     "rules": [{
+    ///         "shape": { "type": "open_polyline", "points": 3 },
+    ///         "variants": [{ "name": "free distance", "multiplier": 1.0 }]
+    ///     }, {
+    ///         "shape": { "type": "closed_circuit", "turnpoints": 3 },
+    ///         "variants": [{
+    ///             "name": "triangle",
+    ///             "multiplier": 1.2,
+    ///             "closing": { "type": "ratio", "ratio": 0.2, "penalized": true }
+    ///         }]
+    ///     }]
+    /// }"#)?;
+    ///
+    /// assert_eq!(ruleset.name(), "club");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(text)
     }
 
-    /// The preset `id`, one of [`preset_names`], parsed on each call.
+    /// Reads the embedded ruleset `id`. [`preset_names`] gives the valid ids.
+    ///
+    /// Each call parses the JSON again. Keep the `Ruleset` to score more than one flight.
     ///
     /// # Errors
     ///
-    /// [`ScoreError::UnknownPreset`] when `id` is not one of [`preset_names`].
+    /// [`ScoreError::UnknownPreset`] if `id` is not one of [`preset_names`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rustigc::Ruleset;
+    ///
+    /// let ruleset = Ruleset::preset("xcontest")?;
+    /// assert_eq!(ruleset.name(), "xcontest");
+    ///
+    /// assert!(Ruleset::preset("unknown").is_err());
+    /// # Ok::<(), rustigc::ScoreError>(())
+    /// ```
     pub fn preset(id: &str) -> Result<Self, ScoreError> {
         let (_, text) = PRESETS
             .iter()
@@ -61,19 +108,22 @@ impl Ruleset {
         Ok(Self::from_json(text).unwrap_or_else(|e| panic!("preset {id}: {e}")))
     }
 
-    /// The ruleset's name, reported in every result it scores.
+    /// Returns the name of the ruleset. Each result carries it in [`ScoringResult::ruleset`].
+    ///
+    /// [`ScoringResult::ruleset`]: crate::ScoringResult::ruleset
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
+    /// Rules of the ruleset.
     pub(crate) fn rules(&self) -> &[Rule] {
         &self.rules
     }
 }
 
-/// The presets as `(id, JSON)`. The id is how a caller asks for one; the reported name is the
-/// file's `"name"`.
+/// Presets as `(id, JSON)`. A caller requests a preset by its id. The reported name is the `"name"`
+/// field of the file.
 const PRESETS: &[(&str, &str)] = &[
     // https://parapente.ffvl.fr/sites/parapente.ffvl.fr/files/Reglement_competitions_CFD-2024_25vdef.pdf
     ("cfd", include_str!("../../../rulesets/presets/cfd.json")),
@@ -84,7 +134,15 @@ const PRESETS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Ids of the presets, in the order the CLI lists them.
+/// Returns the ids of the presets, in a fixed order.
+///
+/// # Examples
+///
+/// ```
+/// let ids: Vec<&str> = rustigc::preset_names().collect();
+///
+/// assert!(ids.contains(&"xcontest"));
+/// ```
 pub fn preset_names() -> impl Iterator<Item = &'static str> {
     PRESETS.iter().map(|(id, _)| *id)
 }
@@ -93,7 +151,7 @@ pub fn preset_names() -> impl Iterator<Item = &'static str> {
 mod tests {
     use super::*;
 
-    /// Parses every preset, so a bad one fails CI.
+    /// Parses each preset, so a bad preset fails the tests.
     #[test]
     fn presets_all_load() {
         for id in preset_names() {
@@ -101,7 +159,7 @@ mod tests {
         }
     }
 
-    /// A caller's ruleset goes through the same checks as an embedded one.
+    /// A ruleset from the caller gets the same checks as a preset.
     #[test]
     fn from_json_refuses_closing_on_open_shape() {
         let text = r#"{
@@ -120,8 +178,8 @@ mod tests {
         assert!(err.to_string().contains("on closing"), "{err}");
     }
 
-    /// An earlier variant must never score less than a later one: a free closing cannot follow a
-    /// charged one.
+    /// An earlier variant must not score less than a later one, so a free closing cannot follow a
+    /// penalized one.
     #[test]
     fn from_json_refuses_free_after_charged() {
         let text = r#"{

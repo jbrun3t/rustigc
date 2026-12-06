@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! C-record (task declaration) parser.
+//! Parser for the C-records (task declaration).
 //!
-//! A task spans consecutive C-records: an optional declaration line, then one line per turnpoint.
-//! - Declaration: `CDDMMYYHHMMSSDDMMYYnnnnTTtext`, the declaration time, the flight date, an
-//!   obsolete 4-digit field, the turnpoint count and a description.
-//! - Turnpoint: `CDDMMmmmNDDDMMmmmEtext`, latitude, longitude and name.
+//! A task is a sequence of consecutive C-records: an optional declaration line, then one line per
+//! turnpoint.
+//!
+//! - Declaration: `CDDMMYYHHMMSSDDMMYYnnnnTTtext`. The fields are the declaration time, the flight
+//!   date, an obsolete 4-digit field, the turnpoint count and a description.
+//! - Turnpoint: `CDDMMmmmNDDDMMmmmEtext`. The fields are the latitude, the longitude and the name.
 //!
 //! Example:
 //! ```text
@@ -34,11 +36,11 @@ use serde::{Deserialize, Serialize};
 /// One turnpoint of a declared task.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct TurnPoint {
-    /// Latitude in decimal degrees, north positive.
+    /// Latitude in decimal degrees, positive to the north.
     pub lat: f64,
-    /// Longitude in decimal degrees, east positive.
+    /// Longitude in decimal degrees, positive to the east.
     pub lon: f64,
-    /// Name the pilot gave it.
+    /// Name that the pilot gave to the turnpoint.
     pub text: String,
 }
 
@@ -58,27 +60,27 @@ impl fmt::Display for TurnPoint {
     }
 }
 
-/// When a task was declared and what for.
+/// Time and purpose of a task declaration.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Declaration {
-    /// When the declaration was made, as written: `DDMMYYHHMMSS`.
+    /// Time of the declaration, as written: `DDMMYYHHMMSS`.
     pub date: String,
-    /// Day the task is flown, as written: `DDMMYY`.
+    /// Day of the task flight, as written: `DDMMYY`.
     pub flight: String,
-    /// Free-form task description.
+    /// Free description of the task.
     pub text: String,
 }
 
-/// The task the pilot declared before flying (C-records).
+/// Task that the pilot declared before the flight (C-records).
 ///
 /// Scoring does not use it: [`Log::score`] searches the track as flown.
 ///
 /// [`Log::score`]: crate::Log::score
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Task {
-    /// The declaration header, absent when the file jumps straight to turnpoints.
+    /// Declaration line. `None` if the file has only turnpoint lines.
     pub declaration: Option<Declaration>,
-    /// Turnpoints in order, usually takeoff and landing included.
+    /// Turnpoints in order. They usually include the takeoff and the landing.
     pub turnpoints: Vec<TurnPoint>,
 }
 
@@ -139,7 +141,7 @@ pub fn turnpoint(input: &mut &[u8]) -> PResult<TurnPoint> {
     .parse_next(input)
 }
 
-/// Parses the declaration line; the obsolete field and the turnpoint count are skipped.
+/// Parses the declaration line. The obsolete field and the turnpoint count are skipped.
 pub fn task_declaration(input: &mut &[u8]) -> PResult<Declaration> {
     delimited(
         b'C',
@@ -160,12 +162,12 @@ pub fn task_declaration(input: &mut &[u8]) -> PResult<Declaration> {
     .parse_next(input)
 }
 
-/// Parses a whole task, consuming every consecutive C-record: an optional declaration, then the
+/// Parses a full task. It consumes all the consecutive C-records: an optional declaration, then the
 /// turnpoints.
 ///
-/// The declaration is optional because many recorders omit it. Its turnpoint count is not
-/// checked: the spec excludes start and finish from it but says nothing of takeoff and landing, and
-/// recorders disagree.
+/// The declaration is optional because many recorders do not write it. Its turnpoint count is not
+/// checked: the specification excludes start and finish from the count but says nothing about
+/// takeoff and landing, and recorders disagree.
 pub fn c_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     (opt(task_declaration), repeat(1.., turnpoint))
         .map(|(declaration, turnpoints)| {
@@ -184,7 +186,7 @@ mod tests {
 
     #[test]
     fn test_parse_task_real_example() {
-        // Coordinates chosen for exact floating point representation
+        // The coordinates have an exact floating point representation.
         let input = b"C050822090459000000000502\n\
                       C0000000N00000000E\n\
                       C5130000N00130000WLasham Finish North\n\

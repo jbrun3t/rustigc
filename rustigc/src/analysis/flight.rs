@@ -58,6 +58,14 @@ impl Log {
 
 impl Flight {
     /// Returns the section with the most fixes, or `None` if `flights` is empty.
+    ///
+    /// ```
+    /// use rustigc::Flight;
+    ///
+    /// let flights = [Flight { start: 10, stop: 50 }, Flight { start: 80, stop: 400 }];
+    ///
+    /// assert_eq!(Flight::longest(&flights), Some(&flights[1]));
+    /// ```
     pub fn longest(flights: &[Flight]) -> Option<&Flight> {
         flights.iter().max_by_key(|f| f.stop - f.start)
     }

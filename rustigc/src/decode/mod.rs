@@ -25,11 +25,21 @@ pub use task::*;
 
 use serde::{Deserialize, Serialize};
 
+/// One line of an IGC file. Each variant has the name of the first letter of the line.
+///
+/// `Display` prints the line back as IGC. `{:#}` prints a form for a human reader.
+///
+/// ```
+/// use rustigc::RawLog;
+///
+/// let raw = RawLog::new(b"LXXX a comment\n")?;
+///
+/// assert_eq!(raw.records[0].to_string(), "LXXX a comment");
+/// assert_eq!(format!("{:#}", raw.records[0]), "Comment XXX a comment");
+/// # Ok::<(), rustigc::DecodeError>(())
+/// ```
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(bound(deserialize = "'de: 'a"))]
-/// One line of an IGC file, named after the letter it starts with.
-///
-/// `Display` prints it back as IGC; `{:#}` prints it for a human instead.
 pub enum Record<'a> {
     /// Flight recorder identification.
     A(Recorder),
@@ -39,23 +49,23 @@ pub enum Record<'a> {
     C(Task),
     /// GPS datum and differential GPS station.
     D(TextEvent<'a>),
-    /// Pilot-initiated event.
+    /// Event that the pilot started.
     E(TimedEvent<'a>),
-    /// Satellite constellation used for the fixes that follow.
+    /// Satellite constellation for the fixes that follow.
     F(TimedEvent<'a>),
     /// Security signature.
     G(TextEvent<'a>),
     /// Flight metadata.
     H(Header),
-    /// Extension fields appended to every [`Record::B`].
+    /// Extension fields added to each [`Record::B`].
     I(Extensions<'a>),
-    /// Extension fields appended to every [`Record::K`].
+    /// Extension fields added to each [`Record::K`].
     J(Extensions<'a>),
-    /// Periodic sensor data, laid out by the [`Record::J`] definitions.
+    /// Periodic sensor data, with the layout that the [`Record::J`] definitions give.
     K(TimedEvent<'a>),
-    /// Free-form comment.
+    /// Free comment.
     L(TextEvent<'a>),
-    /// A line no parser recognized, kept verbatim.
+    /// Line that no parser accepts, kept without change.
     Bad(&'a [u8]),
 }
 
@@ -102,9 +112,10 @@ impl fmt::Display for Record<'_> {
     }
 }
 
-/// Adds `offset` to `ts`. A drop of more than 1 000 000 ms below `last` is taken as midnight and
-/// advances `offset` by a day; a smaller drop, which records of different types can show, is
-/// ignored.
+/// Adds `offset` to `ts`.
+///
+/// If `ts` is more than 1 000 000 ms below `last`, the day changed and `offset` increases by one
+/// day. A smaller decrease is ignored: records of different types can show one.
 fn ts_offset(ts: &mut u32, offset: &mut u32, last: &mut u32) {
     if *last < *ts {
         *last = *ts;
@@ -117,9 +128,11 @@ fn ts_offset(ts: &mut u32, offset: &mut u32, last: &mut u32) {
 }
 
 impl Record<'_> {
-    /// Carries a timestamp past midnight, advancing `offset` by a day whenever it wraps.
+    /// Makes the timestamp of this record continue after midnight. `offset` increases by one day
+    /// each time the time of day goes back to zero.
     ///
-    /// `last` is the previous timestamp seen, which is how the wrap is spotted.
+    /// `last` is the previous timestamp. The comparison with it detects the change of day. Give the
+    /// same `offset` and `last` to each record of a file, in order.
     pub fn fix_timestamp(mut self, offset: &mut u32, last: &mut u32) -> Self {
         match self {
             Record::B(ref mut rec) => ts_offset(&mut rec.fix.timestamp, offset, last),
@@ -131,7 +144,7 @@ impl Record<'_> {
         self
     }
 
-    /// Whether this record carries a time of its own.
+    /// Returns `true` if this record has its own time.
     pub fn has_timestamp(&self) -> bool {
         matches!(
             self,

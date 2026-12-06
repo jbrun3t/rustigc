@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! Furthest-point caches: how far the entry, or exit, leg of an open distance reaches, and where it
-//! lands.
+//! Furthest-point caches for the entry and exit legs of an open distance.
 //!
-//! Three levels: [`Furthest::terminals`] keyed on the turnpoint range a bound works on,
-//! [`Furthest::end`] on the turnpoint a leg hangs off, and [`FurthestCache`] underneath on the
-//! anchor point and how far it scanned.
+//! A leg starts at a turnpoint and ends at the furthest fix between that turnpoint and one end of
+//! the window. That end is the window end of the leg: index 0 for the entry leg, the last index for
+//! the exit leg. The caches give the length of the leg and the fix where it ends.
+//!
+//! The search asks for the same leg many times, and one scan is linear in the length of the window.
+//! Each cache is therefore keyed on the request of its caller:
+//!
+//! - [`Furthest::terminals`]: a turnpoint range.
+//! - [`Furthest::end`]: a turnpoint index.
+//! - [`FurthestCache`]: an anchor point. It also records where each scan stopped, so a longer query
+//!   continues the scan and does not start again.
+//!
+//! `documentation/furthest-cache.md` gives the design in detail.
 
 use std::cell::RefCell;
 
@@ -18,11 +27,18 @@ use crate::utils::geometry::{
 };
 use crate::utils::projector::CheapProjection;
 
-/// Reach of an entry or exit leg, one value per vertex of the adjacent turnpoint box.
+/// Length of an entry or exit leg from each vertex of the adjacent turnpoint box.
+///
+/// The values are in the order of the [`Vertices`] given to [`Furthest::terminals`]. A box has
+/// one, two or four vertices.
 pub type Terminals = SmallVec<[f64; 4]>;
 
-/// Which end of the turnpoint chain a leg hangs off, and so which way its scan runs. The
-/// discriminant indexes the per-leg caches.
+/// End of the turnpoint chain that a leg attaches to.
+///
+/// The entry leg is before the first turnpoint. The exit leg is after the last one. The leg also
+/// sets the scan direction.
+///
+/// The discriminant is the index into the per-leg caches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Leg {
     Entry = 0,
@@ -30,46 +46,61 @@ pub enum Leg {
 }
 
 impl Leg {
+    /// Index of this leg in the per-leg cache arrays.
     fn index(self) -> usize {
         self as usize
     }
 
-    /// Edge of the turnpoint range facing this leg, where its scan stops. The range's interior is
-    /// never scanned; [`Furthest::terminals`] covers it with the box diagonal.
+    /// Returns the edge of `range` where the scan of this leg stops.
+    ///
+    /// The scan does not go into the range. [`Furthest::terminals`] uses the box diagonal for the
+    /// fixes in the range.
     fn tp(self, range: &[usize; 2]) -> usize {
         range[self.index()]
     }
 }
 
-/// One scan, in indices counted from the leg's window end. It answers any query stopping between
-/// `start` and `stop`.
+/// Result of one scan from an anchor.
+///
+/// Indices count from the window end of the leg, so `start <= stop` for the two legs. See
+/// [`FurthestCache::translate`]. The entry answers each query that stops in `start..=stop`.
 #[derive(Debug)]
 struct FurthestCacheEntry {
-    /// Furthest fix found.
+    /// Index of the furthest fix.
     start: usize,
-    /// How far the scan reached.
+    /// Index where the scan stopped.
     stop: usize,
+    /// FCC distance from the anchor to the fix at `start`.
     distance: f64,
 }
 
 impl FurthestCacheEntry {
+    /// Returns `true` if this entry answers a query that stops at `index`.
     fn contains(&self, index: usize) -> bool {
         (self.start <= index) && (index <= self.stop)
     }
 }
 
+/// Scans of one leg, for all anchors.
 #[derive(Debug)]
 struct FurthestCache {
+    /// Scans of each anchor, sorted by `start`. [`Self::key`] gives the key.
     cache: FxHashMap<u128, Vec<FurthestCacheEntry>>,
+    /// Leg that this cache serves.
     leg: Leg,
+    /// Number of fixes in the window.
     len: usize,
 }
 
 impl FurthestCache {
+    /// Returns the map key of an anchor: the raw bits of its two coordinates.
+    ///
+    /// Two anchors share scans only if their bits are equal. `0.0` and `-0.0` are different keys.
     fn key(point: &SPoint) -> u128 {
         point.x().to_bits() as u128 | (point.y().to_bits() as u128) << 64
     }
 
+    /// Creates an empty cache for `leg` on a window of `len` fixes.
     fn new(len: usize, leg: Leg) -> Self {
         FurthestCache {
             cache: FxHashMap::default(),
@@ -78,7 +109,9 @@ impl FurthestCache {
         }
     }
 
-    /// Mirrors exit-leg indices, so both legs count from their window end.
+    /// Converts between a window index and an index counted from the window end of the leg.
+    ///
+    /// Entry indices do not change. Exit indices are mirrored. The conversion is its own inverse.
     fn translate(&self, value: usize) -> usize {
         match self.leg {
             Leg::Entry => value,
@@ -86,14 +119,23 @@ impl FurthestCache {
         }
     }
 
-    /// The scan of `point` whose fix is nearest `tp` without passing it, as
-    /// `(fix, distance, reached, covers tp)`, in track indices.
+    /// Finds the cached scan of `point` that is the most useful for a query that stops at `tp`.
+    ///
+    /// Returns `(fix, distance, reached, covered)`, in window indices:
+    ///
+    /// - `fix`, `distance`: the furthest fix of the scan.
+    /// - `reached`: the index where the scan stopped.
+    /// - `covered`: `true` if the scan includes `tp`. If `false`, the caller must scan from
+    ///   `reached` to `tp`.
+    ///
+    /// Returns `None` if no cached scan has its furthest fix between the window end and `tp`.
     fn get(&self, point: &SPoint, tp: usize) -> Option<(usize, f64, usize, bool)> {
         let key = Self::key(point);
         let stop = self.translate(tp);
         let list = self.cache.get(&key)?;
 
-        // The likeliest to cover `tp`, and otherwise the one leaving the least to rescan.
+        // This entry is the most likely to cover `tp`. If it does not, it leaves the shortest
+        // rescan.
         let upper = list.partition_point(|e| e.start <= stop);
         list[..upper].last().map(|e| {
             (
@@ -105,8 +147,12 @@ impl FurthestCache {
         })
     }
 
-    /// Records a scan up to `tp` that found `r`, merged with the entry it resumed from. Returns the
-    /// furthest fix over the whole range.
+    /// Records a scan of `point` that stopped at `tp` and found `r`, as `(fix, distance)`.
+    ///
+    /// A continued scan sees only the new part of the range, so `r` can be incomplete. If the
+    /// earlier scan has a longer distance, its fix stays.
+    ///
+    /// Returns the furthest fix on the full range. Use this value, not `r`.
     fn insert(&mut self, point: &SPoint, tp: usize, r: &(usize, f64)) -> (usize, f64) {
         let key = Self::key(point);
         let (mut start, mut distance) = (self.translate(r.0), r.1);
@@ -114,7 +160,7 @@ impl FurthestCache {
 
         let list = self.cache.entry(key).or_default();
 
-        // The entry the scan resumed from wins if it still holds the furthest fix.
+        // Keep the fix of the earlier scan if it is still the furthest.
         let upper = list.partition_point(|e| e.start <= stop);
         if let Some(prefix) = list[..upper].last()
             && prefix.distance > distance
@@ -123,7 +169,7 @@ impl FurthestCache {
             distance = prefix.distance;
         }
 
-        // Same fix, same distance: only the reach can grow.
+        // An entry with the same fix has the same distance. Only its `stop` can increase.
         match list.iter_mut().find(|e| e.start == start) {
             Some(entry) => {
                 debug_assert_eq!(
@@ -134,7 +180,7 @@ impl FurthestCache {
                 entry.stop = stop.max(entry.stop);
             }
             None => {
-                // Sorted by `start` for `get`'s binary search.
+                // Keep the list sorted by `start`. The binary search in `get` needs it.
                 let pos = list.partition_point(|e| e.start < start);
                 list.insert(
                     pos,
@@ -150,13 +196,16 @@ impl FurthestCache {
         (self.translate(start), distance)
     }
 
+    /// Number of anchors in the cache. Only tests use it.
     #[allow(unused)]
     fn len(&self) -> usize {
         self.cache.len()
     }
 
-    /// Furthest fix from `anchor` between this leg's window end and `tp`, as `(index, distance)`,
-    /// resuming a cached scan that stops short.
+    /// Finds the fix furthest from `anchor` between the window end of this leg and `tp`.
+    ///
+    /// Returns `(index, distance)`. `p` must be the same window on each call, because the cache
+    /// does not identify it. `tp` must be an index in `p`.
     fn furthest(&mut self, p: &[SPoint], anchor: &SPoint, tp: usize) -> (usize, f64) {
         debug_assert!(tp < p.len(), "bad range tp={tp} for {} points", p.len());
 
@@ -167,7 +216,8 @@ impl FurthestCache {
                 return (fix, distance);
             }
 
-            // Resume where it stopped; `insert` merges the two.
+            // Continue from the index where the cached scan stopped. `insert` merges the two
+            // results.
             start = bound;
         }
 
@@ -176,8 +226,10 @@ impl FurthestCache {
     }
 }
 
-/// Furthest fix from `anchor` between `ground` and `tp`, ranked in a projection around `anchor`;
-/// only the winner gets its FCC distance.
+/// Scans `p` between `ground` and `tp`, the two included, for the fix furthest from `anchor`.
+///
+/// `ground` and `tp` can be in any order. The comparison uses a flat projection around `anchor`.
+/// The returned distance is the FCC distance of the fix found.
 fn furthest_flat(
     p: &[SPoint],
     anchor: &SPoint,
@@ -195,7 +247,7 @@ fn furthest_flat(
 
     let projection = CheapProjection::new(anchor);
 
-    // Ranked on the squared distance: same winner, no `sqrt`.
+    // Compare squared distances. The result is the same and no `sqrt` is necessary.
     for (offset, fix) in p[left..=right].iter().enumerate() {
         let point = projection.project(fix);
         let dist = Flat::distance_squared(&[0., 0.], &point);
@@ -210,15 +262,22 @@ fn furthest_flat(
     (max_idx, max_dist)
 }
 
-/// The furthest-point caches, one set per leg.
+/// Furthest-point caches of one window.
+///
+/// Each field holds one cache per [`Leg`]. The methods take `&self` and borrow the caches at run
+/// time.
 #[derive(Debug)]
 pub struct Furthest {
+    /// Scans of each anchor.
     scan: [RefCell<FurthestCache>; 2],
+    /// Results of [`Self::terminals`], by turnpoint range.
     terminals: [RefCell<FxHashMap<[usize; 2], Terminals>>; 2],
+    /// Results of [`Self::end`], one slot per fix.
     ends: [RefCell<Vec<Option<usize>>>; 2],
 }
 
 impl Furthest {
+    /// Creates empty caches for a window of `len` fixes.
     pub fn new(len: usize) -> Self {
         Furthest {
             scan: [
@@ -230,8 +289,9 @@ impl Furthest {
         }
     }
 
-    /// Furthest fix from `anchor` between `tp` and the end of the window `leg` reaches for, as
-    /// `(index, distance)`.
+    /// Finds the fix furthest from `anchor` between `tp` and the window end of `leg`.
+    ///
+    /// Returns `(index, distance)`.
     fn furthest(
         &self,
         scorer: &Scorer,
@@ -244,9 +304,13 @@ impl Furthest {
             .furthest(&scorer.track, anchor, tp)
     }
 
-    /// Reach of `leg` from each vertex of the turnpoint box covering `range`, floored at the box
-    /// diagonal: the scan stops at the edge of the range, so the floor is what covers a furthest
-    /// point sitting inside the box.
+    /// Returns the length of `leg` from each vertex of the turnpoint box of `range`.
+    ///
+    /// `bbox` and `vertices` must be the box of `range` and its vertices. The cache key is `range`
+    /// only.
+    ///
+    /// Each value is at least the box diagonal. The scan stops at the edge of `range`, and no fix
+    /// in the range is further from a vertex than the diagonal.
     pub(super) fn terminals(
         &self,
         scorer: &Scorer,
@@ -259,7 +323,7 @@ impl Furthest {
 
         let cache = &self.terminals[leg.index()];
 
-        // Released before the scans, which borrow the same caches.
+        // Release the borrow now. The scans borrow the same caches.
         let hit = cache.borrow().get(range).cloned();
         if let Some(hit) = hit {
             return hit;
@@ -277,11 +341,11 @@ impl Furthest {
         value
     }
 
-    /// Fix `leg` lands on when it hangs off the turnpoint at index `tp`.
+    /// Returns the fix where `leg` ends when it starts at the turnpoint `tp`.
     pub(super) fn end(&self, scorer: &Scorer, leg: Leg, tp: usize) -> usize {
         let slots = &self.ends[leg.index()];
 
-        // Released before the scan, which borrows the same caches.
+        // Release the borrow now. The scan borrows the same caches.
         let hit = slots.borrow()[tp];
         if let Some(hit) = hit {
             return hit;
@@ -299,8 +363,8 @@ impl Furthest {
 mod tests {
     use super::*;
 
-    // Strictly increasing distance from anchor [0, 45]: the furthest fix is always the last one in
-    // range.
+    // The distance from the anchor [0, 45] increases with the index, so the furthest fix is the
+    // last one in the range.
     fn points() -> Vec<SPoint> {
         vec![
             [0.001, 45.0],
@@ -330,8 +394,8 @@ mod tests {
         let p: Vec<SPoint> = points().into_iter().rev().collect();
         let mut cache = FurthestCache::new(p.len(), Leg::Exit);
 
-        // Exit-leg search from the last fix down to tp=1: the furthest fix in [1, 5] is index 1
-        // (0.05), the reversed fixture's largest value in range.
+        // The exit leg scans from the last fix down to tp=1. In [1, 5] of the reversed fixture,
+        // the furthest fix is index 1 (0.05).
         let (idx, dist) = cache.furthest(&p, &anchor, 1);
 
         assert_eq!(idx, 1);
@@ -358,9 +422,9 @@ mod tests {
     #[test]
     fn furthest_cache_extend() {
         let anchor = [0.0, 45.0];
-        // Winner (index 1) sits short of the first query's stop (index 3), so the second query's
-        // resumed segment [3, 4] doesn't include it: the old winner must be adopted across entries,
-        // not just re-found locally.
+        // The furthest fix (index 1) is before the stop of the first query (index 3). The second
+        // query scans only [3, 4], which does not include it, so `insert` must keep the fix of the
+        // first scan.
         let p = vec![
             [0.001, 45.0],
             [0.05, 45.0],
@@ -394,8 +458,8 @@ mod tests {
         assert_eq!(second.0, 5);
         assert_ne!(first, second);
 
-        // Both fixes are kept: the old entry still answers any tp within its own range, the new one
-        // takes over only once tp reaches index 5.
+        // The cache keeps the two entries. The first one answers each tp in its range. The second
+        // one answers from tp=5.
         assert_eq!(
             cache.cache.get(&FurthestCache::key(&anchor)).unwrap().len(),
             2
@@ -413,8 +477,8 @@ mod tests {
         assert_eq!(cache.len(), 2);
     }
 
-    // debug_assert! is compiled out in release, so a bad range panics later from the out-of-bounds
-    // slice instead — still a panic, just not this message.
+    // A release build has no `debug_assert!`. The out-of-bounds slice panics there, with a
+    // different message.
     #[test]
     #[cfg_attr(debug_assertions, should_panic(expected = "bad range"))]
     #[cfg_attr(not(debug_assertions), should_panic)]

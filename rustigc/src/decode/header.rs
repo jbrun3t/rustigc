@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! H-record (header/metadata) parser
+//! Parser for the H-record (header, flight metadata).
 //!
-//! General format: `H[F/O/P][XXX][:][text]`
-//! - `F`/`O`/`P`: entered by the flight recorder, an official observer, or the pilot
-//! - `XXX`: 3-letter code
-//! - optional colon, then the value
+//! The general format is `H[F/O/P][XXX][:][text]`:
+//!
+//! - `F`/`O`/`P`: the source of the header: the flight recorder, an official observer, or the
+//!   pilot.
+//! - `XXX`: 3-letter code.
+//! - An optional colon, then the value.
 
 use std::fmt;
 
@@ -21,21 +23,22 @@ use super::utils::{n_alphanum, robust_ending_eof, till_robust_ending};
 
 use serde::{Deserialize, Serialize};
 
+/// Source of a header.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-/// Who entered a header.
 pub enum HeaderOrigin {
-    /// Written by the recorder itself.
+    /// Written by the flight recorder.
     FlightRecorder,
     /// Entered by an official observer.
     Observer,
     /// Entered by the pilot.
     Pilot,
-    /// Any other origin byte; printed back as `U`.
+    /// Any other origin byte. It prints back as `U`.
     Unknown,
 }
 
 impl HeaderOrigin {
+    /// Returns the origin byte of the IGC format.
     const fn as_byte(&self) -> u8 {
         match self {
             HeaderOrigin::FlightRecorder => b'F',
@@ -45,7 +48,7 @@ impl HeaderOrigin {
         }
     }
 
-    /// Human-readable origin, `"Flight Recorder"`, `"Observer"`, `"Pilot"` or `"Unknown"`.
+    /// Returns the origin in words: `"Flight Recorder"`, `"Observer"`, `"Pilot"` or `"Unknown"`.
     pub const fn as_str(&self) -> &str {
         match self {
             HeaderOrigin::FlightRecorder => "Flight Recorder",
@@ -66,25 +69,27 @@ impl fmt::Display for HeaderOrigin {
     }
 }
 
-/// The value of one header.
+/// Value of one header.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct HeaderData {
-    /// The value as written, trimmed of the key and its separator.
+    /// Value as written, without the key and its separator.
     pub text: String,
-    /// Who entered it.
+    /// Source of the header.
     pub origin: HeaderOrigin,
 }
 
-/// One header, as a key and its value (H-record).
+/// One header as a key and its value (H-record).
 ///
-/// [`Log`] keeps these as a map instead; this is the record-level form.
+/// This is the record-level form. A [`Log`] holds the headers as a map.
+///
+/// The long name of a key, for example `PILOTINCHARGE:`, is not kept and does not print back.
 ///
 /// [`Log`]: crate::Log
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Header {
     /// Three-letter code: `"PLT"` for the pilot, `"GTY"` for the glider, `"DTE"` for the date, ...
     pub key: String,
-    /// What the header holds.
+    /// Value of the header.
     pub value: HeaderData,
 }
 
@@ -108,6 +113,7 @@ impl From<Header> for Record<'_> {
     }
 }
 
+/// Parses the origin byte. An unknown byte gives [`HeaderOrigin::Unknown`].
 fn horigin(input: &mut &[u8]) -> PResult<HeaderOrigin> {
     alt((
         (HeaderOrigin::FlightRecorder.as_byte()).value(HeaderOrigin::FlightRecorder),
@@ -118,14 +124,14 @@ fn horigin(input: &mut &[u8]) -> PResult<HeaderOrigin> {
     .parse_next(input)
 }
 
-/// The 3-character key, skipping a long name ending in `:` when one follows.
+/// Parses the 3-character key. If a long name that ends with `:` follows, it is skipped.
 fn hkey<'a>(input: &mut &'a [u8]) -> PResult<&'a [u8]> {
     (n_alphanum(3), opt((alphanumeric1, (b':'))))
         .map(|(m, _): (&[u8], _)| m)
         .parse_next(input)
 }
 
-/// Parses one H-record into a [`Header`], its key ready to index the log's header map.
+/// Parses one H-record into a [`Header`]. The key is the index for the header map of the log.
 pub fn h_record<'a>(input: &mut &'a [u8]) -> PResult<Record<'a>> {
     delimited(b'H', (horigin, hkey, till_robust_ending), robust_ending_eof)
         .map(|(origin, key, v)| {
