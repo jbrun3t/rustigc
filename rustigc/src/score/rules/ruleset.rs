@@ -61,7 +61,7 @@ impl Ruleset {
     /// let ruleset = Ruleset::from_json(r#"{
     ///     "name": "club",
     ///     "rules": [{
-    ///         "shape": { "type": "open_polyline", "points": 3 },
+    ///         "shape": { "type": "polyline", "points": 3 },
     ///         "variants": [{ "name": "free distance", "multiplier": 1.0 }]
     ///     }, {
     ///         "shape": { "type": "circuit", "turnpoints": 3, "min_side": 0, "max_side": 1000 },
@@ -165,7 +165,7 @@ mod tests {
         let text = r#"{
             "name": "custom",
             "rules": [{
-                "shape": { "type": "open_polyline", "points": 3 },
+                "shape": { "type": "polyline", "points": 3 },
                 "variants": [{
                     "name": "free",
                     "multiplier": 1.0,

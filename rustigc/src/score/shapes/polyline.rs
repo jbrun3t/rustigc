@@ -14,11 +14,11 @@ use super::{
     Task,
 };
 
-/// Open polyline of `POINTS` points. The count includes the entry and the exit.
+/// Polyline of `POINTS` points. The count includes the entry and the exit.
 #[derive(Debug)]
-pub struct OpenPolyline<const POINTS: usize> {}
+pub struct Polyline<const POINTS: usize> {}
 
-impl<const POINTS: usize> OpenPolyline<POINTS> {
+impl<const POINTS: usize> Polyline<POINTS> {
     /// `true` if the two ends come from the furthest-point caches. `false` if the search splits
     /// them as ranges.
     ///
@@ -26,18 +26,18 @@ impl<const POINTS: usize> OpenPolyline<POINTS> {
     const TERMINALS: bool = POINTS > 3;
 }
 
-impl<const POINTS: usize> ShapeKind for OpenPolyline<POINTS> {
+impl<const POINTS: usize> ShapeKind for Polyline<POINTS> {
     // 2 points or more. With `TERMINALS`, the search does not split the two ends.
     const CARDINALITY: usize = {
         assert!(POINTS >= 2);
         if Self::TERMINALS { POINTS - 2 } else { POINTS }
     };
     const CLOSES: bool = false;
-    const SPEC: ShapeSpec = ShapeSpec::OpenPolyline { points: POINTS };
+    const SPEC: ShapeSpec = ShapeSpec::Polyline { points: POINTS };
     const NEW: Self = Self {};
 }
 
-impl<const POINTS: usize> ShapeBound for OpenPolyline<POINTS> {
+impl<const POINTS: usize> ShapeBound for Polyline<POINTS> {
     fn bound(&self, scorer: &Scorer, c: &Candidate) -> f64 {
         let boxes: SmallVec<[BBox<SPoint>; 4]> =
             c.ranges.iter().map(|r| scorer.bbox(r)).collect();
@@ -61,7 +61,7 @@ impl<const POINTS: usize> ShapeBound for OpenPolyline<POINTS> {
     }
 }
 
-impl<const POINTS: usize> ShapePeek for OpenPolyline<POINTS> {
+impl<const POINTS: usize> ShapePeek for Polyline<POINTS> {
     fn peek(&self, scorer: &Scorer, c: &Candidate) -> f64 {
         let track = &scorer.track;
         let (entry, exit) = self.endpoints(scorer, c);
@@ -74,7 +74,7 @@ impl<const POINTS: usize> ShapePeek for OpenPolyline<POINTS> {
     }
 }
 
-impl<const POINTS: usize> ShapeCommon for OpenPolyline<POINTS> {
+impl<const POINTS: usize> ShapeCommon for Polyline<POINTS> {
     fn gap(&self, _scorer: &Scorer, _c: &Candidate) -> f64 {
         0.
     }
@@ -110,7 +110,7 @@ impl<const POINTS: usize> ShapeCommon for OpenPolyline<POINTS> {
             (total + Geodesic::distance(&track[prev], &track[i]), i)
         });
 
-        // An open polyline has no constraint that the geodesic measure can break.
+        // A polyline has no constraint that the geodesic measure can break.
         Some(Task {
             distance: total + Geodesic::distance(&track[last], &track[exit]),
             gap: 0.0,

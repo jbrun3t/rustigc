@@ -2,7 +2,7 @@
   "name": "xcontest",
   "rules": [
     {
-      "shape": { "type": "open_polyline", "points": 5 },
+      "shape": { "type": "polyline", "points": 5 },
       "variants": [
         { "name": "free flight", "multiplier": 1.0 }
       ]

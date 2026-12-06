@@ -6,7 +6,7 @@
 //! `shapes!` list.
 
 use super::circuit::Circuit;
-use super::polyline::OpenPolyline;
+use super::polyline::Polyline;
 use super::{Shape, ShapeKind, ShapeSpec};
 
 /// One geometry of the table. All its fields come from one [`ShapeKind`] type, so they cannot
@@ -43,10 +43,10 @@ macro_rules! shapes {
 }
 
 shapes! {
-    OpenPolyline<2>,
-    OpenPolyline<3>,
-    OpenPolyline<4>,
-    OpenPolyline<5>,
+    Polyline<2>,
+    Polyline<3>,
+    Polyline<4>,
+    Polyline<5>,
     Circuit<2, 0, 1000>,
     Circuit<3, 0, 1000>,
     Circuit<3, 280, 1000>,

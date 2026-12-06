@@ -64,9 +64,9 @@ pub trait ShapeCommon: Debug {
     /// Returns the entry and exit fixes of `c`:
     ///
     /// - circuit: the closing pair;
-    /// - open polyline that looks up its ends: the furthest fixes from the first and the last
+    /// - polyline that looks up its ends: the furthest fixes from the first and the last
     ///   turnpoint;
-    /// - open polyline that searches its ends: the first fix of the first and of the last range.
+    /// - polyline that searches its ends: the first fix of the first and of the last range.
     ///
     /// Hot path.
     fn endpoints(&self, scorer: &Scorer, c: &Candidate) -> (usize, usize);
@@ -91,8 +91,8 @@ impl<T: ShapeCommon + ShapePeek + ShapeBound + Sync> Shape for T {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ShapeSpec {
-    /// Open polyline. `points` includes the two ends.
-    OpenPolyline { points: usize },
+    /// Polyline. `points` includes the two ends.
+    Polyline { points: usize },
     /// Closed circuit through `turnpoints` turnpoints. `min_side` is the minimum share of the
     /// shortest leg in the total, in per mille: 280 is the 28 % of the FAI triangle, 0 is no
     /// constraint. `max_side` is the maximum share of the longest leg in the total, in per mille:

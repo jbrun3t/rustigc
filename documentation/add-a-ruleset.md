@@ -76,7 +76,7 @@ The threshold in the report is the closing limit of the variant that scored, not
 
 | `type` | Fields | Note |
 |---|---|---|
-| `open_polyline` | `points` | **the ends are included**: a rule with 3 turnpoints is `"points": 5` |
+| `polyline` | `points` | **the ends are included**: a rule with 3 turnpoints is `"points": 5` |
 | `circuit` | `turnpoints`, `min_side`, `max_side` | 2 turnpoints is an out-and-return; shortest leg ≥ `min_side` per mille of the total: `280` is the FAI 28 % rule, `0` is no minimum; longest leg ≤ `max_side` per mille of the total: `450` is the XC League 45 % cap, `1000` is no maximum |
 
 Only the combinations that are built into the library are available. The loader refuses all others as

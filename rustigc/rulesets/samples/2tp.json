@@ -2,7 +2,7 @@
   "name": "2tp",
   "rules": [
     {
-      "shape": { "type": "open_polyline", "points": 4 },
+      "shape": { "type": "polyline", "points": 4 },
       "variants": [
         { "name": "2 turnpoints free distance", "multiplier": 1.0 }
       ]

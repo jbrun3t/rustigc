@@ -390,7 +390,7 @@ A **shape** is the geometry: the number of points, whether it closes, and for an
 minimum side. It knows ranges and distances: the bound, the peek and the closing gap. The built-in
 shapes are:
 
-- open polylines of 2 to 5 points, ends included;
+- polylines of 2 to 5 points, ends included;
 - closed circuits of 2 or 3 turnpoints;
 - the FAI triangle.
 

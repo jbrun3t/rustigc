@@ -2,7 +2,7 @@
   "name": "xcleague-overseas",
   "rules": [
     {
-      "shape": { "type": "open_polyline", "points": 5 },
+      "shape": { "type": "polyline", "points": 5 },
       "variants": [
         {
           "name": "turnpoint flight",

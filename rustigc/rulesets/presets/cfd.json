@@ -2,7 +2,7 @@
   "name": "cfd",
   "rules": [
     {
-      "shape": { "type": "open_polyline", "points": 5 },
+      "shape": { "type": "polyline", "points": 5 },
       "variants": [
         {
           "name": "distance 3 points",

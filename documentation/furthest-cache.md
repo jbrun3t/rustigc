@@ -40,7 +40,7 @@ Each range has **one edge at a window end**.
 
 ### The anchors are not fixes
 
-This is important. `OpenPolyline::bound` works on the *bounding boxes* of index ranges. It needs the
+This is important. `Polyline::bound` works on the *bounding boxes* of index ranges. It needs the
 length of the leg from **each vertex of the box**. A vertex is a lon/lat point that is not in the
 window. This applies to `terminals`. The anchor of `end` is a fix (see §2).
 
@@ -49,8 +49,8 @@ window. This applies to `terminals`. The anchor of `end` is a fix (see §2).
 
 ## 2. Users
 
-Only `OpenPolyline` uses these caches, and only when `TERMINALS` is true (`POINTS > 3`, thus `<4>` and
-`<5>` in the shape table). `OpenPolyline<2>` and `<3>` search their end legs as two more
+Only `Polyline` uses these caches, and only when `TERMINALS` is true (`POINTS > 3`, thus `<4>` and
+`<5>` in the shape table). `Polyline<2>` and `<3>` search their end legs as two more
 branch-and-bound dimensions and do not use these caches. At low cardinality, the branch-and-bound
 alone is faster.
 
