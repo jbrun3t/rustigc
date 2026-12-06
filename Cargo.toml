@@ -18,6 +18,7 @@ categories = ["parser-implementations", "aerospace"]
 
 [workspace.metadata.release]
 shared-version = true
+pre-release-commit-message = "version: bump to {{version}}"
 tag-name = "v{{version}}"
 sign-tag = true
 
