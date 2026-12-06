@@ -2,7 +2,7 @@
   "name": "out-and-return",
   "rules": [
     {
-      "shape": { "type": "circuit", "turnpoints": 2, "min_side": 0 },
+      "shape": { "type": "circuit", "turnpoints": 2, "min_side": 0, "max_side": 1000 },
       "variants": [
         {
           "name": "out and return",

@@ -47,9 +47,10 @@ shapes! {
     OpenPolyline<3>,
     OpenPolyline<4>,
     OpenPolyline<5>,
-    Circuit<2, 0>,
-    Circuit<3, 0>,
-    Circuit<3, 280>,
+    Circuit<2, 0, 1000>,
+    Circuit<3, 0, 1000>,
+    Circuit<3, 280, 1000>,
+    Circuit<3, 150, 450>,
 }
 
 /// Returns the geometry with the name `spec`, or `None` if this build does not have it.

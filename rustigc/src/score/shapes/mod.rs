@@ -95,11 +95,16 @@ pub enum ShapeSpec {
     OpenPolyline { points: usize },
     /// Closed circuit through `turnpoints` turnpoints. `min_side` is the minimum share of the
     /// shortest leg in the total, in per mille: 280 is the 28 % of the FAI triangle, 0 is no
-    /// constraint.
-    Circuit { turnpoints: usize, min_side: u32 },
+    /// constraint. `max_side` is the maximum share of the longest leg in the total, in per mille:
+    /// 450 is the 45 % of the XC League flat triangle, 1000 is no constraint.
+    Circuit {
+        turnpoints: usize,
+        min_side: u32,
+        max_side: u32,
+    },
 }
 
-/// Concrete geometry, for example `Circuit<3, 280>`. [`table::SHAPES`] lists them.
+/// Concrete geometry, for example `Circuit<3, 280, 1000>`. [`table::SHAPES`] lists them.
 ///
 /// `CARDINALITY` asserts the minimum size of the geometry. `cargo build` reports a failed assert,
 /// `cargo check` does not.
