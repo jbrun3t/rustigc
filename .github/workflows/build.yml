@@ -19,7 +19,7 @@ jobs:
         include:
           - { runner: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,  ext: '',     glibc: '2.28', sdist: true  }
           - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, ext: '',     glibc: '2.28', sdist: false }
-          - { runner: macos-14,         target: aarch64-apple-darwin,      ext: '',     sdist: false }
+          - { runner: macos-latest,     target: aarch64-apple-darwin,      ext: '',     sdist: false }
           - { runner: windows-latest,   target: x86_64-pc-windows-msvc,    ext: '.exe', sdist: false }
     runs-on: ${{ matrix.runner }}
     defaults:
