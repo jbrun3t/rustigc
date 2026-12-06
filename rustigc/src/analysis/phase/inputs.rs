@@ -20,8 +20,8 @@ const MIN_HEADING_SPEED: f64 = 1.5;
 /// Climb rate, in m/s. Above this value, a vertical speed is not physically possible.
 const MAX_VARIO: f64 = 30.0;
 
-/// Number of fixes between the two altitudes that [`lagged`] subtracts. These changes tell if the
-/// pressure altitude and the GNSS altitude change in the same direction.
+/// Number of fixes between the two altitudes of a change. These changes tell if the pressure
+/// altitude and the GNSS altitude change in the same direction ([`baro_inverted`]).
 const BARO_LAG: usize = 30;
 
 // The scales of the ground speed (m/s), the turn rate (°/s) and the climb rates (m/s).
@@ -66,105 +66,92 @@ struct Kinematics {
     vario_baro: Measure,
 }
 
+impl Measure {
+    /// Makes the measure of a track of `fixes` fixes: every value 0, every flag false.
+    fn new(fixes: usize) -> Measure {
+        Measure {
+            value: vec![0.0; fixes],
+            ok: vec![false; fixes],
+        }
+    }
+}
+
+impl Kinematics {
+    /// Makes the kinematics of a track of `fixes` fixes: every value 0, every flag false. Fix 0
+    /// keeps these values.
+    fn new(fixes: usize) -> Kinematics {
+        Kinematics {
+            dt: vec![0.0; fixes],
+            speed: Measure::new(fixes),
+            turn: Measure::new(fixes),
+            vario_gnss: Measure::new(fixes),
+            vario_baro: Measure::new(fixes),
+        }
+    }
+}
+
 /// Computes the kinematics of `track`.
 fn kinematics(track: &[Fix]) -> Kinematics {
-    if track.is_empty() {
+    let Some(first) = track.first() else {
         return Kinematics::default();
-    }
+    };
 
     let (south, north) = track.iter().fold((f64::MAX, f64::MIN), |(s, n), fix| {
         (s.min(fix.lat), n.max(fix.lat))
     });
-    let projection = CheapProjection::new(&[(south + north) / 2.0, track[0].lon]);
-    let (x, y): (Vec<f64>, Vec<f64>) = track
-        .iter()
-        .map(|f| {
-            let p: [f64; 2] = projection.project(f);
-            (p.x(), p.y())
-        })
-        .unzip();
+    let projection = CheapProjection::new(&[(south + north) / 2.0, first.lon]);
     // Convert each timestamp to seconds first, then subtract. The training of the model does the
     // same.
-    let t: Vec<f64> = track
-        .iter()
-        .map(|f| f64::from(f.timestamp) / 1000.0)
-        .collect();
-    let z_gnss: Vec<f64> = track.iter().map(|f| f64::from(f.gnss_alt)).collect();
-    let mut z_baro: Vec<f64> = track.iter().map(|f| f64::from(f.baro_alt)).collect();
+    let seconds = |fix: &Fix| f64::from(fix.timestamp) / 1000.0;
 
     // A recorder without a pressure sensor writes 0 for every pressure altitude. Some recorders
     // write a pressure altitude that changes in the direction opposite to the GNSS altitude. The
     // decision is made one time for the full track, from the changes over BARO_LAG fixes.
     let has_baro = track.iter().any(|f| f.baro_alt != 0);
-    let inverted = covariance(&lagged(&z_gnss), &lagged(&z_baro)) < 0.0;
-    if inverted {
-        for z in &mut z_baro {
-            *z = -*z;
-        }
-    }
-
-    let (dt, dx, dy) = (diff(&t), diff(&x), diff(&y));
-    let timed: Vec<bool> = dt.iter().map(|t| *t > 0.0).collect();
-    // A change for each second. It is 0 for a leg without a duration.
-    let rate = |d: &[f64]| -> Vec<f64> {
-        d.iter()
-            .zip(&dt)
-            .map(|(v, t)| if *t > 0.0 { v / t } else { 0.0 })
-            .collect()
+    let inverted = baro_inverted(track);
+    let baro_altitude = |fix: &Fix| {
+        let z = f64::from(fix.baro_alt);
+        if inverted { -z } else { z }
     };
-    let distance: Vec<f64> = dx
-        .iter()
-        .zip(&dy)
-        .map(|(x, y)| (x * x + y * y).sqrt())
-        .collect();
-    // In degrees clockwise from north. The heading is 0 if the leg does not move.
-    let heading: Vec<f64> = dx
-        .iter()
-        .zip(&dy)
-        .map(|(x, y)| x.atan2(*y).to_degrees())
-        .collect();
-    let speed = rate(&distance);
-    let turn: Vec<f64> = diff(&heading).into_iter().map(wrap).collect();
-    let turn = rate(&turn);
-    let vario_gnss = rate(&diff(&z_gnss));
-    let vario_baro = rate(&diff(&z_baro));
 
-    let headed: Vec<bool> = timed
-        .iter()
-        .zip(&speed)
-        .map(|(t, s)| *t && *s >= MIN_HEADING_SPEED)
-        .collect();
-    let turn_ok = std::iter::once(false)
-        .chain(headed.windows(2).map(|w| w[0] && w[1]))
-        .collect();
-    let within = |v: &[f64], present: bool| -> Vec<bool> {
-        v.iter()
-            .zip(&timed)
-            .map(|(v, t)| *t && present && v.abs() <= MAX_VARIO)
-            .collect()
-    };
-    let gnss_ok = within(&vario_gnss, true);
-    let baro_ok = within(&vario_baro, has_baro);
+    let mut k = Kinematics::new(track.len());
+    // The leg before. For leg 1, it is fix 0: its heading is 0 and does not count.
+    let mut previous_point: [f64; 2] = projection.project(first);
+    let mut previous_heading = 0.0;
+    let mut previous_headed = false;
+    for i in 1..track.len() {
+        let (previous, fix) = (&track[i - 1], &track[i]);
+        let point: [f64; 2] = projection.project(fix);
+        let dt = seconds(fix) - seconds(previous);
+        let timed = dt > 0.0;
+        // A change for each second. It is 0 for a leg without a duration.
+        let rate = |change: f64| if timed { change / dt } else { 0.0 };
 
-    Kinematics {
-        dt,
-        speed: Measure {
-            value: speed,
-            ok: timed,
-        },
-        turn: Measure {
-            value: turn,
-            ok: turn_ok,
-        },
-        vario_gnss: Measure {
-            value: vario_gnss,
-            ok: gnss_ok,
-        },
-        vario_baro: Measure {
-            value: vario_baro,
-            ok: baro_ok,
-        },
+        let dx = point.x() - previous_point.x();
+        let dy = point.y() - previous_point.y();
+        let speed = rate((dx * dx + dy * dy).sqrt());
+        // In degrees clockwise from north. The heading is 0 if the leg does not move.
+        let heading = dx.atan2(dy).to_degrees();
+        let turn = rate(wrap(heading - previous_heading));
+        let headed = timed && speed >= MIN_HEADING_SPEED;
+        let vario_gnss = rate(f64::from(fix.gnss_alt) - f64::from(previous.gnss_alt));
+        let vario_baro = rate(baro_altitude(fix) - baro_altitude(previous));
+
+        k.dt[i] = dt;
+        k.speed.value[i] = speed;
+        k.speed.ok[i] = timed;
+        k.turn.value[i] = turn;
+        k.turn.ok[i] = headed && previous_headed;
+        k.vario_gnss.value[i] = vario_gnss;
+        k.vario_gnss.ok[i] = timed && vario_gnss.abs() <= MAX_VARIO;
+        k.vario_baro.value[i] = vario_baro;
+        k.vario_baro.ok[i] = timed && has_baro && vario_baro.abs() <= MAX_VARIO;
+
+        previous_point = point;
+        previous_heading = heading;
+        previous_headed = headed;
     }
+    k
 }
 
 /// Computes the inputs of the network for `track`. The result has [`N_IN`] rows of n fixes, one
@@ -205,14 +192,6 @@ pub fn inputs(track: &[Fix]) -> Vec<f32> {
     x
 }
 
-/// Returns, for each value, its change from the value before. The first value has no value before
-/// it: its change is 0.
-fn diff(v: &[f64]) -> Vec<f64> {
-    std::iter::once(0.0)
-        .chain(v.windows(2).map(|w| w[1] - w[0]))
-        .collect()
-}
-
 /// Puts the difference of two headings in [-180, 180). The difference must be within ±360°.
 fn wrap(degrees: f64) -> f64 {
     if degrees >= 180.0 {
@@ -224,21 +203,21 @@ fn wrap(degrees: f64) -> f64 {
     }
 }
 
-/// Returns the change of each value over [`BARO_LAG`] fixes. It is empty for [`BARO_LAG`] values
-/// or fewer.
-fn lagged(z: &[f64]) -> Vec<f64> {
-    z.windows(BARO_LAG + 1)
-        .map(|w| w[BARO_LAG] - w[0])
-        .collect()
-}
-
-/// Returns the mean of the values. It is NaN if there is no value.
-fn mean(v: &[f64]) -> f64 {
-    v.iter().sum::<f64>() / v.len() as f64
-}
-
-/// Returns the covariance of `a` and `b`, multiplied by their length. It is 0 for empty slices.
-fn covariance(a: &[f64], b: &[f64]) -> f64 {
-    let (ma, mb) = (mean(a), mean(b));
-    a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum()
+/// Tells if the pressure altitude of `track` changes in the direction opposite to its GNSS
+/// altitude: the covariance of their changes over [`BARO_LAG`] fixes is negative. It is false for
+/// [`BARO_LAG`] fixes or fewer.
+fn baro_inverted(track: &[Fix]) -> bool {
+    // Change i is from fix i to fix i + BARO_LAG.
+    let changes = track.len().saturating_sub(BARO_LAG);
+    let gnss =
+        |i: usize| f64::from(track[i + BARO_LAG].gnss_alt) - f64::from(track[i].gnss_alt);
+    let baro =
+        |i: usize| f64::from(track[i + BARO_LAG].baro_alt) - f64::from(track[i].baro_alt);
+    let mean_gnss = (0..changes).map(gnss).sum::<f64>() / changes as f64;
+    let mean_baro = (0..changes).map(baro).sum::<f64>() / changes as f64;
+    // The covariance multiplied by the number of changes: it has the same sign.
+    let covariance: f64 = (0..changes)
+        .map(|i| (gnss(i) - mean_gnss) * (baro(i) - mean_baro))
+        .sum();
+    covariance < 0.0
 }
