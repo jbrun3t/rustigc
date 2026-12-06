@@ -1,11 +1,11 @@
 {
   "ruleset": "xcontest",
   "description": "free flight",
-  "distance_m": 3864.296,
+  "distance_m": 3823.093,
   "gap_m": 0.0,
   "threshold_m": 0.0,
-  "distance_km": 3.86,
-  "score": 3.86,
+  "distance_km": 3.82,
+  "score": 3.82,
   "penalty": 0.0,
   "multiplier": 1.0,
   "takeoff": 0,
@@ -13,9 +13,9 @@
   "turnpoints": [
     288,
     325,
-    362
+    363
   ],
-  "exit": 468,
-  "landing": 468,
+  "exit": 459,
+  "landing": 459,
   "circuit": false
 }

@@ -1,7 +1,7 @@
 {
   "ruleset": "xcontest",
   "description": "free flight",
-  "distance_m": 4264.526,
+  "distance_m": 4260.697,
   "gap_m": 0.0,
   "threshold_m": 0.0,
   "distance_km": 4.26,
@@ -15,7 +15,7 @@
     396,
     427
   ],
-  "exit": 615,
-  "landing": 617,
+  "exit": 594,
+  "landing": 594,
   "circuit": false
 }

@@ -2,7 +2,7 @@
   "ruleset": "cfd",
   "description": "triangle fai",
   "distance_m": 102630.069,
-  "gap_m": 1172.505,
+  "gap_m": 1172.7,
   "threshold_m": 3000.0,
   "distance_km": 102.63,
   "score": 143.68,
@@ -15,7 +15,7 @@
     12572,
     16833
   ],
-  "exit": 20537,
-  "landing": 20537,
+  "exit": 20515,
+  "landing": 20515,
   "circuit": true
 }

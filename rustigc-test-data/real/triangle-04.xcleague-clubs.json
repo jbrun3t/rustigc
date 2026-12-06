@@ -1,0 +1,21 @@
+{
+  "ruleset": "xcleague-clubs",
+  "description": "flat triangle",
+  "distance_m": 17498.716,
+  "gap_m": 42.975,
+  "threshold_m": 800.0,
+  "distance_km": 17.5,
+  "score": 26.25,
+  "penalty": 0.04,
+  "multiplier": 1.5,
+  "takeoff": 0,
+  "entry": 2,
+  "turnpoints": [
+    35,
+    1962,
+    2663
+  ],
+  "exit": 3678,
+  "landing": 4178,
+  "circuit": true
+}

@@ -10,7 +10,7 @@ purpose.
 
 - **Real flights.** Free distances, triangles, FAI triangles, and tracks that caused a problem
   (antimeridian, time gaps, duplicate fixes, ...). Each one has a scoring reference for the
-  `xcontest` and `cfd` rulesets.
+  `xcontest` and `cfd` rulesets, and for the `xcleague-clubs` sample ruleset.
 - **Files with format errors**, as some recorders write them.
 
 ## Use

@@ -1,0 +1,21 @@
+{
+  "ruleset": "xcleague-clubs",
+  "description": "turnpoint flight",
+  "distance_m": 71137.034,
+  "gap_m": 0.0,
+  "threshold_m": 0.0,
+  "distance_km": 71.14,
+  "score": 71.14,
+  "penalty": 0.0,
+  "multiplier": 1.0,
+  "takeoff": 0,
+  "entry": 452,
+  "turnpoints": [
+    3688,
+    7947,
+    9839
+  ],
+  "exit": 12699,
+  "landing": 12912,
+  "circuit": false
+}

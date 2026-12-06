@@ -1,21 +1,21 @@
 {
   "ruleset": "xcontest",
   "description": "closed fai triangle",
-  "distance_m": 622852.252,
-  "gap_m": 67.275,
+  "distance_m": 622796.078,
+  "gap_m": 123.449,
   "threshold_m": 31145.976,
-  "distance_km": 622.85,
-  "score": 996.56,
-  "penalty": 0.07,
+  "distance_km": 622.8,
+  "score": 996.47,
+  "penalty": 0.12,
   "multiplier": 1.6,
-  "takeoff": 125,
-  "entry": 125,
+  "takeoff": 127,
+  "entry": 127,
   "turnpoints": [
     1374,
     11790,
     19270
   ],
-  "exit": 25421,
-  "landing": 25457,
+  "exit": 25413,
+  "landing": 25413,
   "circuit": true
 }

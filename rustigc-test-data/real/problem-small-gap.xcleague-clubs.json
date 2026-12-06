@@ -1,0 +1,21 @@
+{
+  "ruleset": "xcleague-clubs",
+  "description": "fai triangle",
+  "distance_m": 301650.342,
+  "gap_m": 0.0,
+  "threshold_m": 800.0,
+  "distance_km": 301.65,
+  "score": 693.8,
+  "penalty": 0.0,
+  "multiplier": 2.3,
+  "takeoff": 19,
+  "entry": 1088,
+  "turnpoints": [
+    3864,
+    21731,
+    30918
+  ],
+  "exit": 38181,
+  "landing": 39156,
+  "circuit": true
+}

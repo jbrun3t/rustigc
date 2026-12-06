@@ -1,8 +1,8 @@
 {
   "ruleset": "xcontest",
   "description": "closed free triangle",
-  "distance_m": 117890.462,
-  "gap_m": 1172.505,
+  "distance_m": 117890.267,
+  "gap_m": 1172.7,
   "threshold_m": 5953.148,
   "distance_km": 117.89,
   "score": 165.05,
@@ -15,7 +15,7 @@
     11639,
     19192
   ],
-  "exit": 20537,
-  "landing": 20537,
+  "exit": 20515,
+  "landing": 20515,
   "circuit": true
 }

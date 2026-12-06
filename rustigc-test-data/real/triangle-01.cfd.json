@@ -2,7 +2,7 @@
   "ruleset": "cfd",
   "description": "triangle plat",
   "distance_m": 16396.369,
-  "gap_m": 678.94,
+  "gap_m": 698.481,
   "threshold_m": 3000.0,
   "distance_km": 16.4,
   "score": 19.68,
@@ -15,7 +15,7 @@
     2768,
     4546
   ],
-  "exit": 4611,
-  "landing": 4638,
+  "exit": 4573,
+  "landing": 4573,
   "circuit": true
 }

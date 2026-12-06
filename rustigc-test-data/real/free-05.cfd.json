@@ -8,7 +8,7 @@
   "score": 464.29,
   "penalty": 0.0,
   "multiplier": 1.0,
-  "takeoff": 435,
+  "takeoff": 583,
   "entry": 1429,
   "turnpoints": [
     6026,
@@ -16,6 +16,6 @@
     30139
   ],
   "exit": 38094,
-  "landing": 38328,
+  "landing": 38114,
   "circuit": false
 }
