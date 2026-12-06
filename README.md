@@ -21,12 +21,14 @@ cross-country flights, from Rust, Python, JavaScript or the command line.
   - Generic scoring over a configurable number of turnpoints
   - Optimized for fast searches
   - Supports XContest, FFVL's CFD, and more
+- ✅ [Flight phases](documentation/phase-analysis.md): Neural Network Processing
+  - ✅ Takeoff/landing detection
+  - 🏗️ Tow flight support
+  - ⏳ Thermal, Transition, etc ...
 - ✅ Python bindings with numpy support
-- ✅ WASM bindings
+- ✅ WebAssembly bindings
 - ✅ GeoJSON export
 - ✅ CLI tools
-- 🏗️ Takeoff/landing detection
-- ⏳ Flight phases identification
 
 ## Packages
 

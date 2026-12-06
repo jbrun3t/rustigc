@@ -11,9 +11,8 @@
 //!   side.
 //! - The Viterbi algorithm (`viterbi.rs`) finds the best sequence of states for these scores.
 //!
-//! The igc-phase-nn project trains the model. It also writes `models/phase.bin` and the reference
-//! outputs in `tests/data/phase`. The inputs, the network and the decoder of this module must
-//! compute exactly what igc-phase-nn computes. The tests compare them with the reference outputs.
+//! The igc-phase-nn project trains the model and writes `models/paraglider-told.bin`. The inputs,
+//! the network and the decoder of this module must compute exactly what igc-phase-nn computes.
 
 mod inputs;
 mod net;
@@ -30,7 +29,7 @@ pub const GROUND: usize = 0;
 
 /// The embedded model. It is loaded at the first use.
 static MODEL: LazyLock<Network> = LazyLock::new(|| {
-    weights::load(include_bytes!("../../../models/phase.bin"))
+    weights::load(include_bytes!("../../../models/paraglider-told.bin"))
         .expect("the embedded model")
 });
 
@@ -42,8 +41,7 @@ pub fn states(track: &[Fix]) -> Vec<usize> {
 }
 
 /// The separate steps of `phase::states`. This module is not part of the API. It is public and
-/// hidden only because the integration tests and the criterion benchmarks are separate crates:
-/// the tests compare each step with its reference output, and the benchmarks measure the network
+/// hidden only because the criterion benchmarks are a separate crate: they measure the network
 /// and the Viterbi algorithm separately.
 #[doc(hidden)]
 pub mod stages {
