@@ -12,7 +12,7 @@ fn fixture(stem: &str) -> Vec<u8> {
 /// A layer produced from a longer track is refused, not drawn past the end.
 #[test]
 fn export_layer_out_of_range() {
-    let log = Log::new(&fixture("fai-01")).unwrap();
+    let log = Log::new(&fixture("fai-02")).unwrap();
     let window = Flight::longest(&log.flights()).copied().unwrap();
     let scored = log
         .score(
