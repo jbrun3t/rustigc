@@ -42,7 +42,7 @@ winnow = "1"
 [dev-dependencies]
 pretty_assertions = "1"
 criterion = "0.8"
-rustigc-test-data = { path = "../rustigc-test-data", version = "0.2.0" }
+rustigc-test-data = { path = "../rustigc-test-data", version = "0.3.0" }
 
 
 # `cargo test -p rustigc` skips `export`, where a workspace-wide run gets `geojson` from the bindings.
