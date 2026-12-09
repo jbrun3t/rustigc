@@ -39,9 +39,10 @@
   },
   "keywords": [
     "igc",
+    "gps",
+    "parser",
     "soaring",
-    "aviation",
-    "gps"
+    "paragliding"
   ],
   "devDependencies": {
     "typescript": "^5.9"

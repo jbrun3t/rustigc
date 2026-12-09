@@ -13,7 +13,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "GPL-2.0-or-later WITH Classpath-exception-2.0"
 license-files = ["LICENSE"]
-keywords = ["igc", "gliding", "paragliding", "parser"]
+keywords = ["igc", "gps", "parser", "soaring", "paragliding"]
 dependencies = ["numpy>=1.20", "timezonefinder>=6.5", "tzdata; sys_platform == 'win32'"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",

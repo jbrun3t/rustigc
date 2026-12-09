@@ -13,8 +13,8 @@ rust-version = "1.88"
 license = "GPL-2.0-or-later WITH Classpath-exception-2.0"
 authors = ["Jerome Brunet <jbrun3t@gmail.com>"]
 repository = "https://github.com/jbrun3t/rustigc"
-keywords = ["igc", "soaring", "aviation", "gps"]
-categories = ["parser-implementations", "aerospace"]
+keywords = ["igc", "gps", "parser", "soaring", "paragliding"]
+categories = ["parser-implementations", "science::geo", "aerospace"]
 
 [workspace.metadata.release]
 shared-version = true
