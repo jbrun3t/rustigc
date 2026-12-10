@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
+documentation = "https://docs.rs/rustigc"
 description = "IGC flight log parsing and cross-country scoring"
 readme = "README.md"
 

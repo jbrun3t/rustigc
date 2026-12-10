@@ -8,6 +8,7 @@ authors.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
+documentation = "https://docs.rs/rustigc-tools"
 description = "CLI tools for IGC file parsing and analysis"
 readme = "README.md"
 
