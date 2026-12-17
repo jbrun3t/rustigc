@@ -27,7 +27,7 @@ runtime-avx2 = []
 btoi = "0.5"
 bytemuck = "1"
 half = { version = "2", default-features = false }
-wide = "1"
+wide = "1.8"
 geographiclib-rs = "0.2"
 geojson = { version = "1.0", default-features = false, optional = true }
 log = "0.4"

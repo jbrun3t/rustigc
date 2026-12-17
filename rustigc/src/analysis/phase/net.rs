@@ -419,7 +419,7 @@ impl Rows {
 
     /// The [`LANES`] values of row `c` that start at fix `t`.
     fn read(&self, c: usize, t: usize) -> f32x8 {
-        f32x8::new(self.lanes(self.start(c) + t))
+        f32x8::from_array(self.lanes(self.start(c) + t))
     }
 
     /// Writes `values` to row `c`, at the [`LANES`] fixes that start at fix `t`.
@@ -453,7 +453,7 @@ impl Tile {
     fn sums(&self, input: &Rows, starts: &[usize], t: usize) -> [f32x8; OUTS] {
         let mut acc = self.bias.map(f32x8::splat);
         for (term, start) in self.terms.iter().zip(starts) {
-            let x = f32x8::new(input.lanes(start + t));
+            let x = f32x8::from_array(input.lanes(start + t));
             for (a, w) in acc.iter_mut().zip(&term.weights) {
                 *a += x * *w;
             }
