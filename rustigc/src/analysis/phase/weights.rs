@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later WITH Classpath-exception-2.0
 
-//! The file of the phase model. The `export.py` module of igc-phase-nn specifies its layout: a JSON
-//! header that describes the model, then the weights in float16.
+//! The file of the phase model. Its layout is a JSON header that describes the model, then the
+//! weights in float16.
 //!
 //! [`load`] refuses a header that the module cannot run ([`Header::check`]). It refuses a payload
 //! that does not have exactly the length that the header gives. It trusts the sizes of the header
@@ -34,7 +34,8 @@ struct Header {
     inputs: usize,
     /// Number of channels of the network.
     channels: usize,
-    /// Number of groups of a block. It must divide `channels`.
+    /// Number of groups of channels in a block. It must be 1: each output channel reads all the
+    /// channels.
     groups: usize,
     /// Number of taps of a block. It must be odd.
     kernel: usize,
@@ -84,9 +85,7 @@ pub fn load(bytes: &[u8]) -> Result<Network, String> {
         forbid(edges, from * h.states.len() + to);
     }
 
-    Ok(Network::new(
-        expand, blocks, emissions, edges, h.groups, h.kernel,
-    ))
+    Ok(Network::new(expand, blocks, emissions, edges, h.kernel))
 }
 
 impl Header {
@@ -102,8 +101,11 @@ impl Header {
         if self.inputs != N_IN {
             return Err(format!("{} inputs, not {N_IN}", self.inputs));
         }
-        if c == 0 || self.groups == 0 || c % self.groups != 0 {
-            return Err(format!("{c} channels in {} groups", self.groups));
+        if c == 0 {
+            return Err("no channel".to_owned());
+        }
+        if self.groups != 1 {
+            return Err(format!("{} groups, not 1", self.groups));
         }
         if k % 2 == 0 {
             return Err(format!("kernel {k}, not odd"));
@@ -128,11 +130,10 @@ impl Header {
     }
 
     /// The (outputs, weights for each output) of each layer, in the order of the file: the
-    /// expansion, one block for each level, the emissions and the edges. It divides by the number
-    /// of groups: [`Header::check`] must pass first.
+    /// expansion, one block for each level, the emissions and the edges.
     fn shapes(&self) -> Vec<(usize, usize)> {
         let (c, s) = (self.channels, self.states.len());
-        let block = (c, c / self.groups * self.kernel);
+        let block = (c, c * self.kernel);
         let mut shapes = vec![(c, N_IN)];
         shapes.extend(std::iter::repeat_n(block, self.levels as usize));
         shapes.extend([(s, c), (s * s, c)]);

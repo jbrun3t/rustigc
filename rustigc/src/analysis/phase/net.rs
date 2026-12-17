@@ -15,7 +15,7 @@
 //! y[o][t] = bias[o] + Σ weight[o][i][k] · x[i][t + (k - kernel / 2) · dilation]
 //! ```
 //!
-//! The sum is over the input channels i that o reads, and over the taps k. A tap is one position
+//! The sum is over the input channels i, and over the taps k. A tap is one position
 //! where the convolution reads an input channel. `kernel` is the number of taps, and `dilation`
 //! is the distance in fixes between two taps. A value before the first fix or after the last fix
 //! is zero.
@@ -38,16 +38,8 @@
 //! Viterbi: the best sequence of states
 //! ```
 //!
-//! A block computes `h + relu(conv(h))`. The convolution of a block divides the channels into
-//! `groups` equal groups. An output channel of group g reads only the channels of group g.
-//!
-//! Between two blocks, the model shuffles the channels: channel j of group g moves to position
-//! `j · groups + g` (`ChannelShuffle` in PyTorch). After the shuffle, each group contains
-//! channels from every group of the block before.
-//!
-//! The code does not move the channels. The layer of a block writes each output channel directly
-//! to its row after the shuffle ([`Tile::rows`]). Thus the groups of the next block are
-//! consecutive rows.
+//! A block computes `h + relu(conv(h))`. Each output channel of its convolution reads all the
+//! channels.
 //!
 //! # The computation: tiles and terms
 //!
@@ -58,15 +50,13 @@
 //! Layer
 //!   └─ Tile            a maximum of OUTS output channels that read the same input values
 //!        ├─ bias       one for each output
-//!        ├─ rows       one for each output: the row of the output where the tile writes it
 //!        └─ Term       one input value: one row of the input, at one shift from t
 //!             └─ weights    one for each output
 //! ```
 //!
 //! [`Tile::sums`] computes all the outputs of a tile together, for [`LANES`] fixes at a time. It
 //! loads each input value one time and uses it for all the outputs. The layer of a block and a 1×1
-//! layer have different terms and different output rows, but they compute their sums in the same
-//! way. [`Layer::for_each_sums`] computes the sums of every tile at every fix. Three functions use
+//! layer have different terms, but they compute their sums in the same way. [`Layer::for_each_sums`] computes the sums of every tile at every fix. Three functions use
 //! these sums. [`Layer::write_sums`] writes them: this is the expansion. [`Layer::write_block`]
 //! applies the relu and adds the input: this is a block. [`Layer::head`] returns them as records.
 //!
@@ -76,15 +66,15 @@
 //! functions, [`LANES`] fixes at a time. A fused multiply-add rounds one time, and thus the sums
 //! can differ from those of the portable kernel in the last bits.
 //!
-//! Example: a block has 16 channels in 2 groups, and 3 taps that are 4 fixes apart. This block has
-//! 4 tiles. Each tile has 24 terms:
+//! Example: a block has 16 channels, and 3 taps that are 4 fixes apart. This block has 4 tiles.
+//! Each tile has 48 terms:
 //!
 //! ```text
 //! tile   output channels   terms: input rows × shifts
-//! 0      0..4              0..8  × (-4, 0, +4)
-//! 1      4..8              0..8  × (-4, 0, +4)
-//! 2      8..12             8..16 × (-4, 0, +4)
-//! 3      12..16            8..16 × (-4, 0, +4)
+//! 0      0..4              0..16 × (-4, 0, +4)
+//! 1      4..8              0..16 × (-4, 0, +4)
+//! 2      8..12             0..16 × (-4, 0, +4)
+//! 3      12..16            0..16 × (-4, 0, +4)
 //! ```
 //!
 //! Example: the emissions head for 2 states reads these 16 channels. It has 1 tile with 2 outputs
@@ -136,7 +126,7 @@ pub struct Network {
 
 /// A maximum of [`OUTS`] consecutive output channels of a layer. These channels read the same
 /// terms, and the code computes them together. Output j of the tile is channel `first + j` of the
-/// layer. Its value at fix t is:
+/// layer, and the layer writes it to row `first + j`. Its value at fix t is:
 ///
 /// ```text
 /// bias[j] + Σ term.weights[j] · input[term.row][t + term.shift]
@@ -150,14 +140,10 @@ struct Tile {
     /// Number of outputs in the tile, from 1 to [`OUTS`]. For the other outputs, the bias and the
     /// weights are zero, and the code ignores their sums.
     count: usize,
-    /// `rows[j]` is the row of the output [`Rows`] where the layer writes output j. In a 1×1
-    /// layer, it is `first + j`. In a block, it is the position of channel `first + j` after the
-    /// channel shuffle. For the other outputs, the row is 0, and the code does not write it.
-    rows: [usize; OUTS],
     /// The bias of each output.
     bias: [f32; OUTS],
-    /// The input values that each output adds. In a block, these are all the channels of the group
-    /// at each tap.
+    /// The input values that each output adds. In a block, these are all the channels at each
+    /// tap.
     terms: Vec<Term>,
 }
 
@@ -183,8 +169,7 @@ struct Layer {
 /// The weights of one layer, as the model file stores them.
 pub struct Weights {
     /// `weight[(o · inputs + i) · taps + k]` is the weight that output o gives to its input i at
-    /// tap k. A 1×1 layer has one tap, and each output reads all the channels. In a block, each
-    /// output reads the channels of its group.
+    /// tap k. A 1×1 layer has one tap. Each output reads all the channels.
     pub weight: Vec<f32>,
     /// `bias[o]` is the bias of output o.
     pub bias: Vec<f32>,
@@ -198,37 +183,24 @@ impl Weights {
         &self.weight[o * terms..(o + 1) * terms]
     }
 
-    /// Makes the layer that is ready to compute. The outputs are in `group_terms.len()` equal
-    /// groups. Each output of group g reads the terms in `group_terms[g]`. Each term is an (input
-    /// row, shift). The terms are in the same order as the weights of an output ([`Weights::of`]):
-    /// term k uses weight k. The layer writes each output to its row after a shuffle in `shuffle`
-    /// groups. A `shuffle` of 1 is no shuffle.
-    fn tiles(&self, group_terms: &[Vec<(usize, isize)>], shuffle: usize) -> Layer {
-        let per = self.bias.len() / group_terms.len();
-        let mut tiles = Vec::new();
-        for (g, terms) in group_terms.iter().enumerate() {
-            let end = (g + 1) * per;
-            for first in (g * per..end).step_by(OUTS) {
-                let count = OUTS.min(end - first);
-                tiles.push(self.tile(first, count, terms, shuffle));
-            }
+    /// Makes the layer that is ready to compute. Each output reads `terms`. Each term is an
+    /// (input row, shift). The terms are in the same order as the weights of an output
+    /// ([`Weights::of`]): term k uses weight k.
+    fn tiles(&self, terms: &[(usize, isize)]) -> Layer {
+        let outputs = self.bias.len();
+        let tiles = (0..outputs)
+            .step_by(OUTS)
+            .map(|first| self.tile(first, OUTS.min(outputs - first), terms));
+        Layer {
+            tiles: tiles.collect(),
         }
-        Layer { tiles }
     }
 
     /// Makes the tile of the `count` output channels that start at `first`. Each output reads
-    /// `terms`, and term k uses weight k of the output. The row of each output is its position
-    /// after a shuffle in `shuffle` groups ([`Tile::rows`]).
-    fn tile(
-        &self,
-        first: usize,
-        count: usize,
-        terms: &[(usize, isize)],
-        shuffle: usize,
-    ) -> Tile {
-        let channels = self.bias.len();
+    /// `terms`, and term k uses weight k of the output.
+    fn tile(&self, first: usize, count: usize, terms: &[(usize, isize)]) -> Tile {
         // The output channel that is output j of the tile, or None if the tile has fewer outputs.
-        // An output that the tile does not have gets row 0, a zero bias and zero weights.
+        // An output that the tile does not have gets a zero bias and zero weights.
         let channel = |j: usize| (j < count).then_some(first + j);
         let weights = |k: usize| {
             std::array::from_fn(|j| {
@@ -238,9 +210,6 @@ impl Weights {
         Tile {
             first,
             count,
-            rows: std::array::from_fn(|j| {
-                channel(j).map_or(0, |o| shuffled(o, channels, shuffle))
-            }),
             bias: std::array::from_fn(|j| channel(j).map_or(0.0, |o| self.bias[o])),
             terms: terms
                 .iter()
@@ -254,59 +223,44 @@ impl Weights {
         }
     }
 
-    /// Makes a 1×1 layer. Each output reads each input row at shift 0. The layer writes output o
-    /// to row o.
+    /// Makes a 1×1 layer. Each output reads each input row at shift 0.
     fn dense(&self) -> Layer {
         let inputs = self.weight.len() / self.bias.len();
-        self.tiles(&[(0..inputs).map(|row| (row, 0)).collect()], 1)
+        let terms: Vec<(usize, isize)> = (0..inputs).map(|row| (row, 0)).collect();
+        self.tiles(&terms)
     }
 
-    /// Makes the layer of a block. Output channel o of group g reads the channels of group g. It
-    /// reads each channel at `kernel` taps that are `dilation` fixes apart, with the middle tap at
-    /// the fix. The layer writes each output to its row after a shuffle in `shuffle` groups. A
-    /// `shuffle` of 1 is no shuffle.
-    fn block(
-        &self,
-        groups: usize,
-        kernel: usize,
-        dilation: usize,
-        shuffle: usize,
-    ) -> Layer {
-        let per = self.bias.len() / groups;
+    /// Makes the layer of a block. Each output channel reads each channel at `kernel` taps that
+    /// are `dilation` fixes apart, with the middle tap at the fix.
+    fn block(&self, kernel: usize, dilation: usize) -> Layer {
+        let channels = self.bias.len();
         let shifts = (0..kernel)
             .map(|tap| (tap as isize - (kernel / 2) as isize) * dilation as isize);
-        let group_terms: Vec<Vec<(usize, isize)>> = (0..groups)
-            .map(|g| {
-                let rows = g * per..(g + 1) * per;
-                rows.flat_map(|row| shifts.clone().map(move |shift| (row, shift)))
-                    .collect()
-            })
+        let terms: Vec<(usize, isize)> = (0..channels)
+            .flat_map(|row| shifts.clone().map(move |shift| (row, shift)))
             .collect();
-        self.tiles(&group_terms, shuffle)
+        self.tiles(&terms)
     }
 }
 
 impl Network {
-    /// Makes the network from the weights of its layers. The blocks have `groups` groups and an odd
-    /// `kernel`. The caller must make sure that the shapes are correct: `expand` is C × [`N_IN`] ×
-    /// 1, each of `blocks` is C × C / groups × kernel, `emissions` is S × C, and `edges` is S² × C.
-    /// In `edges`, the step (from, to) is output `from · S + to`.
+    /// Makes the network from the weights of its layers. The blocks have an odd `kernel`. The
+    /// caller must make sure that the shapes are correct: `expand` is C × [`N_IN`] × 1, each of
+    /// `blocks` is C × C × kernel, `emissions` is S × C, and `edges` is S² × C. In `edges`, the
+    /// step (from, to) is output `from · S + to`.
     pub fn new(
         expand: &Weights,
         blocks: &[Weights],
         emissions: &Weights,
         edges: &Weights,
-        groups: usize,
         kernel: usize,
     ) -> Network {
         let channels = expand.bias.len();
         let levels = blocks.len();
-        let blocks = blocks.iter().enumerate().map(|(level, weights)| {
-            // The model shuffles the channels only between two blocks. The heads read the last
-            // block without a shuffle.
-            let shuffle = if level + 1 < levels { groups } else { 1 };
-            weights.block(groups, kernel, 1 << level, shuffle)
-        });
+        let blocks = blocks
+            .iter()
+            .enumerate()
+            .map(|(level, weights)| weights.block(kernel, 1 << level));
         Network {
             channels,
             kernel,
@@ -343,13 +297,6 @@ impl Network {
             self.edges.head(&h, self.states * self.states),
         )
     }
-}
-
-/// The position of channel `c` after a channel shuffle of `channels` channels in `groups` groups.
-/// Channel j of group g moves to `j · groups + g`.
-fn shuffled(c: usize, channels: usize, groups: usize) -> usize {
-    let per = channels / groups;
-    (c % per) * groups + c / per
 }
 
 /// The activations (channels × fixes). There is one row for each channel, and the rows are one
@@ -489,19 +436,18 @@ impl Layer {
     fn write_sums(&self, x: &Rows, h: &mut Rows) {
         self.for_each_sums(x, |tile, t, sums| {
             for (j, sum) in sums.into_iter().enumerate().take(tile.count) {
-                h.write(tile.rows[j], t, sum);
+                h.write(tile.first + j, t, sum);
             }
         });
         h.clear_tails();
     }
 
-    /// Computes a block on `h`. Writes `h + relu(sum)` to the row of each sum in `out`. Output j
-    /// of a tile adds row `first + j` of `h`.
+    /// Computes a block on `h`. Writes `h + relu(sum)` to the row of each sum in `out`.
     fn write_block(&self, h: &Rows, out: &mut Rows) {
         self.for_each_sums(h, |tile, t, sums| {
             for (j, sum) in sums.into_iter().enumerate().take(tile.count) {
-                let input = h.read(tile.first + j, t);
-                out.write(tile.rows[j], t, input + sum.max(f32x8::ZERO));
+                let row = tile.first + j;
+                out.write(row, t, h.read(row, t) + sum.max(f32x8::ZERO));
             }
         });
         out.clear_tails();
