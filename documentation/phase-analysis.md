@@ -13,12 +13,22 @@ track  →  inputs  →  neural network  →  Viterbi  →  one state for each f
 
 ## 1. The inputs
 
-A position alone does not tell the phase. The motion does. `inputs.rs` thus measures each leg,
-from one fix to the next: how fast, how much it turns, how much it climbs.
+A position alone does not tell the phase. The motion does. The `inputs` module thus measures
+each leg, from one fix to the next: how fast, how much it turns, how much it climbs, and how long
+it lasts. It also measures the track over about 10 seconds around each fix: how far it moves, and
+how far its altitude goes from its lowest to its highest. These two measures do not depend on the
+sampling period of the recorder.
 
-A measure is sometimes not possible: the recorder has no pressure sensor, or the track has a hole.
-The inputs then say so, with a flag beside each value. The network thus knows the difference
-between a real zero and a value that is absent.
+Above a typical value in flight, a measure grows as a logarithm. A very large value thus stays
+near the others.
+
+A recorder sometimes gives a position or an altitude that the track cannot reach. If the track
+comes back soon, these fixes are a burst: the inputs leave them out, and they take the state of
+the fix before them. Otherwise the fix is a jump: a new part of the track starts there.
+
+The first fix and a jump have no leg to measure. The inputs then say so, with a flag, and repeat
+the last measured values. The network thus knows the difference between a real zero and a value
+that is absent.
 
 ## 2. The neural network
 

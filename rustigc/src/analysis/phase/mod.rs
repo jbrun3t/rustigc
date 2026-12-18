@@ -5,14 +5,17 @@
 //!
 //! The computation has three steps:
 //!
-//! - `inputs.rs` makes the inputs of the network from the kinematics of each fix.
+//! - `inputs` makes the inputs of the network from the motion of the track near each fix. It
+//!   leaves out the fixes that the track cannot reach and comes back from.
 //! - The network (`net.rs`) gives a score to each state and to each step between two states, at
 //!   each fix. For one fix, it reads a maximum of `(kernel / 2) · (2^levels - 1)` fixes on each
 //!   side.
-//! - The Viterbi algorithm (`viterbi.rs`) finds the best sequence of states for these scores.
+//! - The Viterbi algorithm (`viterbi.rs`) finds the best sequence of states for these scores. A
+//!   fix that the inputs left out takes the state of the last fix before it that they kept.
 //!
-//! The igc-phase-nn project trains the model and writes `models/paraglider-told.bin`. The inputs,
-//! the network and the decoder of this module must compute exactly what igc-phase-nn computes.
+//! The model is `models/paraglider-told.bin`. It is trained outside this crate. The inputs, the
+//! network and the decoder of this module must do the same operations as its training. The
+//! results can differ only in the last bits.
 
 mod inputs;
 mod net;
@@ -36,20 +39,22 @@ static MODEL: LazyLock<Network> = LazyLock::new(|| {
 /// Returns the state of each fix of `track`. A state is an index in the states of the model, and
 /// [`GROUND`] is the first.
 pub fn states(track: &[Fix]) -> Vec<usize> {
-    let (e, t) = MODEL.scores(&inputs::inputs(track));
-    viterbi::decode(&e, &t, MODEL.states)
+    let inputs = inputs::inputs(track);
+    let (e, t) = MODEL.scores(&inputs.rows);
+    inputs.every_fix(&viterbi::decode(&e, &t, MODEL.states), track.len())
 }
 
 /// The separate steps of `phase::states`. This module is not part of the API. It is public and
-/// hidden only because the criterion benchmarks are a separate crate: they measure the network
-/// and the Viterbi algorithm separately.
+/// hidden only because the criterion benchmarks are a separate crate: they measure each step
+/// separately.
 #[doc(hidden)]
 pub mod stages {
     use super::*;
 
-    /// Computes the inputs of the network.
-    pub fn inputs(track: &[Fix]) -> Vec<f32> {
-        super::inputs::inputs(track)
+    /// Computes the inputs of the network, and the indices of the fixes that they describe.
+    pub fn inputs(track: &[Fix]) -> (Vec<f32>, Vec<usize>) {
+        let inputs = super::inputs::inputs(track);
+        (inputs.rows, inputs.kept)
     }
 
     /// Computes the emissions and the edges from the inputs.
@@ -60,5 +65,10 @@ pub mod stages {
     /// Finds the states from the emissions and the edges.
     pub fn decode(e: &[f32], t: &[f32]) -> Vec<usize> {
         viterbi::decode(e, t, MODEL.states)
+    }
+
+    /// Computes the state of each fix of the track.
+    pub fn states(track: &[Fix]) -> Vec<usize> {
+        super::states(track)
     }
 }

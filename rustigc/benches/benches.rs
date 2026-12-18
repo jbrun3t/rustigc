@@ -63,16 +63,19 @@ fn bench_analysis(c: &mut Criterion) {
     group.finish();
 }
 
-/// The two stages of flight detection that dominate it, apart: the phase network, from the
-/// inputs to the scores, and the Viterbi decoder, from the scores to the states.
+/// The stages of flight detection, apart: the inputs, from the track, the phase network, from
+/// the inputs to the scores, and the Viterbi decoder, from the scores to the states.
 fn bench_phase(c: &mut Criterion) {
     let files = load_test_files(PARSING_FILES);
     let logs = parse_logs(&files);
 
     let mut group = c.benchmark_group("phase");
     for (name, log) in &logs {
-        let x = phase_stages::inputs(&log.track);
+        let (x, _) = phase_stages::inputs(&log.track);
         let (e, t) = phase_stages::scores(&x);
+        group.bench_with_input(BenchmarkId::new("inputs", name), log, |b, log| {
+            b.iter(|| phase_stages::inputs(black_box(&log.track)));
+        });
         group.bench_with_input(BenchmarkId::new("network", name), &x, |b, x| {
             b.iter(|| phase_stages::scores(black_box(x)));
         });
