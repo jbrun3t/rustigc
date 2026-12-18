@@ -2,20 +2,20 @@
   "ruleset": "cfd",
   "description": "triangle fai",
   "distance_m": 622919.527,
-  "gap_m": 123.449,
+  "gap_m": 66.677,
   "threshold_m": 3000.0,
   "distance_km": 622.92,
   "score": 872.09,
   "penalty": 0.0,
   "multiplier": 1.4,
-  "takeoff": 127,
-  "entry": 127,
+  "takeoff": 124,
+  "entry": 124,
   "turnpoints": [
     1374,
     11790,
     19270
   ],
-  "exit": 25413,
-  "landing": 25413,
+  "exit": 25421,
+  "landing": 25429,
   "circuit": true
 }
