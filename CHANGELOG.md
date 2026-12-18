@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1
+
+### Breaking
+
+- Building from source needs Rust 1.90 or later.
+
+### Changed
+
+- Flight detection uses a new model, which improves the detection of cuts and of joined flights.
+- `rustigc-test-data`: the pins follow the flights that the new model detects.
+
 ## 0.2.0
 
 ### Breaking
