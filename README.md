@@ -91,11 +91,11 @@ the procedure.
 rustigc-xc-score --ruleset xcontest < flight.igc
 ```
 
-## Status: Alpha
+## Status: Beta
 
 `rustigc` is still very early in its development cycle. It is a pet project that I use to learn
 Rust. I am still exploring what Rust has to offer, so some things in there are probably not done
-correctly or could be better. The public APIs are likely to change.
+correctly or could be better.
 
 However, `rustigc` is tested on [more than 130 000 tracklogs](documentation/scoring.md), and it
 handles [many oddities found in real files](documentation/igc-spec-errors.md).

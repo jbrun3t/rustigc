@@ -16,7 +16,7 @@ license-files = ["LICENSE"]
 keywords = ["igc", "gps", "parser", "soaring", "paragliding"]
 dependencies = ["numpy>=1.20", "timezonefinder>=6.5", "tzdata; sys_platform == 'win32'"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Rust",
     "Programming Language :: Python :: 3",
